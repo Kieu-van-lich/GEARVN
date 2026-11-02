@@ -1,0 +1,186 @@
+/* ==========================================================================
+   SONANCE — ARC-01 | TABLET & MOBILE RESPONSIVE ARCHITECTURE
+   ========================================================================== */
+
+@media (max-width: 1120px) {
+  .hero__container {
+    grid-template-columns: 1fr 1fr;
+    grid-template-rows: auto 1fr auto;
+  }
+
+  .hero__center-spacer {
+    display: none;
+  }
+
+  .hero__copy {
+    grid-column: 1 / 2;
+    align-self: end;
+  }
+
+  .hero__aside {
+    grid-column: 2 / 3;
+    max-width: 310px;
+  }
+
+  .tech-grid,
+  .variant-studio,
+  .lifestyle-grid,
+  .purchase-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .hero__container > *,
+  .tech-grid > *,
+  .variant-studio > *,
+  .lifestyle-grid > *,
+  .purchase-grid > *,
+  .gallery-section__header > * {
+    min-width: 0;
+  }
+
+  .tech-visual {
+    position: relative;
+    top: 0;
+    max-height: 520px;
+    aspect-ratio: 16 / 11;
+  }
+}
+
+@media (max-width: 820px) {
+  .site-nav,
+  .site-header__cta-desktop {
+    display: none;
+  }
+
+  .menu-toggle {
+    display: inline-flex;
+  }
+
+  .hero {
+    min-height: auto;
+    padding-top: calc(var(--header-height) + 1rem);
+  }
+
+  /* Keep 3D product stage prominent on mobile above stacked editorial copy */
+  .hero__stage-wrap {
+    position: relative;
+    height: clamp(330px, 50svh, 430px);
+    width: 100%;
+  }
+
+  .hero {
+    flex-direction: column;
+  }
+
+  .hero__bg-wordmark {
+    top: 24%;
+    font-size: clamp(4.2rem, 21vw, 8.5rem);
+  }
+
+  .hero__container {
+    grid-template-columns: 1fr;
+    gap: 1.5rem;
+    margin-top: -1rem;
+  }
+
+  .hero__copy {
+    grid-column: 1 / -1;
+    padding-block: 0;
+  }
+
+  .hero__aside {
+    grid-column: 1 / -1;
+    max-width: 100%;
+  }
+
+  .gallery-section__header {
+    grid-template-columns: 1fr;
+    gap: 1.5rem;
+  }
+
+  .gallery-controls {
+    align-self: flex-start;
+  }
+
+  .site-footer__top {
+    grid-template-columns: 1fr;
+    gap: 2rem;
+  }
+
+  .site-footer__links-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .site-header__inner {
+    gap: 0.75rem;
+  }
+
+  .site-header__wordmark {
+    font-size: 1.05rem;
+    letter-spacing: 0.2em;
+  }
+
+  .site-header__actions {
+    gap: 0.55rem;
+  }
+
+  .announcement-bar {
+    font-size: 0.65rem;
+    letter-spacing: 0.09em;
+  }
+
+  .hero__ctas {
+    flex-direction: column;
+  }
+
+  .hero__ctas .btn {
+    width: 100%;
+  }
+
+  .swatch-btn {
+    width: 2.65rem;
+    height: 2.65rem;
+  }
+
+  .tech-visual {
+    aspect-ratio: 1 / 1.05;
+  }
+
+  .tech-visual__hud-bottom {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .variant-preview-stage {
+    min-height: 360px;
+  }
+
+  .lifestyle-copy__metrics,
+  .reassurance-list,
+  .purchase-manifest__list {
+    grid-template-columns: 1fr;
+  }
+
+  .purchase-actions {
+    grid-template-columns: 1fr;
+  }
+
+  .qty-control {
+    justify-content: space-between;
+    padding-inline: 0.75rem;
+  }
+
+  .newsletter-form__row {
+    flex-direction: column;
+  }
+
+  .site-footer__links-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .hero__coords {
+    display: none;
+  }
+}

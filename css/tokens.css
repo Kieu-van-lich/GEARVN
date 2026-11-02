@@ -1,0 +1,73 @@
+/* ==========================================================================
+   SONANCE — ARC-01 | CUSTOMIZABLE VISUAL SYSTEM TOKENS
+   ========================================================================== */
+
+:root {
+  /* Core Brand Color System (Mapped directly from Prompt Visual System) */
+  --primary-color: #151519;        /* [PRIMARY_COLOR] Deep Anodized Obsidian */
+  --secondary-color: #EFECE6;      /* [SECONDARY_COLOR] Warm Travertine Alabaster */
+  --accent-color: #D84A2E;         /* [ACCENT_COLOR] Signal Vermilion Atelier */
+  --accent-hover: #EA5A3D;
+  --accent-Glow: rgba(216, 74, 46, 0.24);
+  --tech-emphasis-color: #E46045;  /* [TECH_EMPHASIS_COLOR] */
+
+  --background-color: #0A0A0C;     /* [BACKGROUND_COLOR] Nocturnal Studio Carbon */
+  --surface-color: #131317;        /* [SURFACE_COLOR] Matte Architectural Slate */
+  --surface-elevated: #1B1B21;
+  --surface-light: #F5F2EC;        /* Light editorial contrast surface */
+  --surface-light-card: #EAE5DC;
+
+  --text-color: #F4F1EB;           /* [TEXT_COLOR] Warm Chalk (WCAG AAA on dark) */
+  --muted-color: #9E9A91;          /* [MUTED_COLOR] Warm Titanium Grey (WCAG AA) */
+  --text-on-light: #121215;        /* High-contrast Ink on Alabaster */
+  --muted-on-light: #57544E;       /* Accessible muted copy on Alabaster */
+
+  /* Hairlines & Borders */
+  --border-subtle: rgba(244, 241, 235, 0.11);
+  --border-strong: rgba(244, 241, 235, 0.24);
+  --border-on-light: rgba(18, 18, 21, 0.12);
+  --border-on-light-strong: rgba(18, 18, 21, 0.28);
+
+  /* Dynamic Variant Ambient Accent (Updated smoothly by JS on colorway change) */
+  --active-variant-accent: #D84A2E;
+  --active-variant-glow: rgba(216, 74, 46, 0.18);
+
+  /* Typography System */
+  --font-heading: 'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-body: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-editorial: 'Instrument Serif', Georgia, 'Times New Roman', serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+
+  /* Fluid Editorial Type Scale */
+  --text-xs: 0.75rem;              /* 12px */
+  --text-sm: 0.875rem;             /* 14px */
+  --text-base: 1rem;               /* 16px */
+  --text-md: 1.125rem;             /* 18px */
+  --text-lg: 1.35rem;              /* 21.6px */
+  --text-xl: clamp(1.5rem, 2.2vw, 2.15rem);
+  --text-2xl: clamp(2.1rem, 3.8vw, 3.6rem);
+  --text-3xl: clamp(2.75rem, 5.4vw, 5.25rem);
+  --text-hero: clamp(3rem, 6.2vw, 6.1rem);
+  --text-wordmark-bg: clamp(5.5rem, 19vw, 21rem);
+
+  /* Layout & Spacing */
+  --container-max: 1440px;
+  --gutter: clamp(1.25rem, 4vw, 3.5rem);
+  --section-py: clamp(5rem, 9vw, 8.75rem);
+  --header-height: 4.75rem;
+  --announcement-height: 2.35rem;
+
+  /* Motion & Transitions */
+  --ease-editorial: cubic-bezier(0.19, 1, 0.22, 1);
+  --ease-smooth: cubic-bezier(0.25, 0.8, 0.25, 1);
+  --duration-fast: 200ms;
+  --duration-med: 450ms;
+  --duration-slow: 850ms;
+
+  /* Radii */
+  --radius-sm: 4px;
+  --radius-md: 10px;
+  --radius-lg: 18px;
+  --radius-pill: 9999px;
+}
+

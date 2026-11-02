@@ -1,0 +1,1046 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SONANCE — ARC-01 | Architectural Open-Back Spatial Headphones</title>
+  <meta
+    name="description"
+    content="SONANCE ARC-01: Reference open-back spatial headphones machined from solid Grade-5 aerospace titanium with 50mm pure beryllium transducers and Italian lambskin."
+  />
+  <meta name="theme-color" content="#0A0A0C" />
+
+  <!-- Favicon & Social Open Graph Metadata -->
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg" />
+  <meta property="og:type" content="product" />
+  <meta property="og:site_name" content="SONANCE Acoustic Atelier" />
+  <meta property="og:title" content="SONANCE — ARC-01 | Architectural Spatial Headphones" />
+  <meta
+    property="og:description"
+    content="Silence, sculpted from solid Grade-5 titanium. Interactive 3D Three.js storefront & acoustic engineering showcase."
+  />
+  <meta property="og:image" content="/assets/images/gallery-profile.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="SONANCE — ARC-01 | Architectural Spatial Headphones" />
+  <meta
+    name="twitter:description"
+    content="Silence, sculpted from solid Grade-5 titanium. Interactive 3D Three.js storefront."
+  />
+  <meta name="twitter:image" content="/assets/images/gallery-profile.jpg" />
+
+  <!-- Editorial Typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+
+  <!-- Modular Stylesheets -->
+  <link rel="stylesheet" href="./css/tokens.css" />
+  <link rel="stylesheet" href="./css/base.css" />
+  <link rel="stylesheet" href="./css/sections.css" />
+  <link rel="stylesheet" href="./css/responsive.css" />
+</head>
+<body>
+  <a href="#main-content" class="skip-link">Skip to main content</a>
+
+  <!-- Subtle Editorial Film Grain & Desktop Magnetic Cursor -->
+  <div class="grain-overlay" aria-hidden="true"></div>
+  <div class="custom-cursor" id="custom-cursor" aria-hidden="true">
+    <span class="custom-cursor__label">Drag</span>
+  </div>
+
+  <!-- ======================================================================
+       1. ANNOUNCEMENT BAR
+       ====================================================================== -->
+  <div class="announcement-bar" role="region" aria-label="Campaign Announcement">
+    <a href="#purchase" class="announcement-bar__link">
+      <span>Edition 01 Allocation Open — Complimentary Insured Express Courier &amp; Bespoke Yoke Engraving</span>
+      <span class="announcement-bar__arrow" aria-hidden="true">↗</span>
+    </a>
+  </div>
+
+  <!-- ======================================================================
+       2. STICKY HEADER
+       ====================================================================== -->
+  <header class="site-header" id="site-header">
+    <div class="container site-header__inner">
+      <a href="#home" class="site-header__wordmark" aria-label="SONANCE Home">SONANCE</a>
+
+      <nav class="site-nav" aria-label="Primary Navigation">
+        <a href="#home" class="site-nav__link">Home</a>
+        <a href="#arc-01" class="site-nav__link">ARC-01</a>
+        <a href="#technology" class="site-nav__link">Technology</a>
+        <a href="#about" class="site-nav__link">About</a>
+      </nav>
+
+      <div class="site-header__actions">
+        <a href="#purchase" class="btn btn--primary btn--sm site-header__cta-desktop">
+          Configure &amp; Order
+        </a>
+
+        <button
+          type="button"
+          class="cart-trigger"
+          id="cart-open-btn"
+          aria-label="Shopping bag, 0 items"
+          aria-haspopup="dialog"
+          aria-controls="cart-drawer"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"></path>
+            <line x1="3" y1="6" x2="21" y2="6"></line>
+            <path d="M16 10a4 4 0 0 1-8 0"></path>
+          </svg>
+          <span class="cart-trigger__count" id="cart-count-badge">0</span>
+        </button>
+
+        <button
+          type="button"
+          class="menu-toggle"
+          id="menu-toggle"
+          aria-label="Toggle Navigation Menu"
+          aria-expanded="false"
+          aria-controls="mobile-nav-drawer"
+        >
+          <span class="menu-toggle__bar"></span>
+          <span class="menu-toggle__bar"></span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Mobile Hamburger Drawer -->
+  <div class="mobile-nav-drawer" id="mobile-nav-drawer" aria-hidden="true">
+    <nav class="mobile-nav-drawer__links" aria-label="Mobile Navigation">
+      <a href="#home" class="mobile-nav-drawer__link"><span>Home</span><span>01</span></a>
+      <a href="#arc-01" class="mobile-nav-drawer__link"><span>ARC-01 Archive</span><span>02</span></a>
+      <a href="#technology" class="mobile-nav-drawer__link"><span>Technology</span><span>03</span></a>
+      <a href="#finishes" class="mobile-nav-drawer__link"><span>Atelier Finishes</span><span>04</span></a>
+      <a href="#about" class="mobile-nav-drawer__link"><span>About SONANCE</span><span>05</span></a>
+    </nav>
+    <div class="mobile-nav-drawer__footer">
+      <a href="#purchase" class="btn btn--primary" style="width: 100%;">Configure &amp; Order — $890</a>
+    </div>
+  </div>
+
+  <main id="main-content">
+    <!-- ====================================================================
+         3. FULL-SCREEN INTERACTIVE 3D HERO
+         ==================================================================== -->
+    <section class="hero" id="home" aria-labelledby="hero-headline">
+      <div class="hero__bg-wordmark" aria-hidden="true">SONANCE</div>
+
+      <!-- Interactive Three.js WebGL Hero Viewport -->
+      <div class="hero__stage-wrap" title="Drag to orbit 360° around SONANCE ARC-01">
+        <canvas id="hero-canvas" aria-label="Interactive 3D model of SONANCE ARC-01 architectural headphones"></canvas>
+      </div>
+
+      <div class="container hero__container">
+        <div class="hero__copy">
+          <div class="hero__product-tag">
+            <span class="hero__product-dot" aria-hidden="true"></span>
+            <span>ARC-01 · Reference Spatial Edition</span>
+          </div>
+
+          <h1 class="hero__headline" id="hero-headline">
+            <span>Architecture</span>
+            <span>for the Unheard.</span>
+          </h1>
+
+          <p class="hero__emphasis">Silence, sculpted from solid Grade-5 titanium.</p>
+
+          <p class="hero__description">
+            Machined from solid aerospace titanium with 50mm pure beryllium transducers, copper-vermilion acoustic waveguides, and hand-lasted Italian lambskin.
+          </p>
+
+          <div class="hero__price-row">
+            <span class="hero__product-name">SONANCE ARC-01</span>
+            <span class="hero__price">$890</span>
+            <span class="hero__edition-note">BATCH 01 / SERIALIZED</span>
+          </div>
+
+          <div class="hero__ctas">
+            <a href="#purchase" class="btn btn--primary">
+              <span>Configure &amp; Order</span>
+              <span class="btn__arrow" aria-hidden="true">↗</span>
+            </a>
+            <a href="#technology" class="btn btn--secondary">
+              <span>Explore Engineering</span>
+            </a>
+          </div>
+        </div>
+
+        <div class="hero__center-spacer">
+          <div class="hero__orbit-pill" aria-hidden="true">
+            <span>⟳ Drag 3D Model to Inspect 360°</span>
+          </div>
+        </div>
+
+        <!-- Hero Live Colorway Selector -->
+        <aside class="hero__aside" aria-label="Quick Finish Selector">
+          <div class="hero__aside-label">
+            <span>Finish</span>
+            <span class="hero__aside-active-name" id="hero-active-variant-name">Obsidian Vermilion</span>
+          </div>
+          <div class="swatch-row" role="radiogroup" aria-label="Select ARC-01 Colorway">
+            <button
+              type="button"
+              class="swatch-btn is-selected"
+              role="radio"
+              aria-checked="true"
+              aria-label="Obsidian Vermilion"
+              data-variant-select="obsidian-vermilion"
+              style="--swatch-primary: #4E4C49; --swatch-accent: #C9522B;"
+            >
+              <span class="swatch-btn__core"></span>
+            </button>
+            <button
+              type="button"
+              class="swatch-btn"
+              role="radio"
+              aria-checked="false"
+              aria-label="Raw Titanium"
+              data-variant-select="raw-titanium"
+              style="--swatch-primary: #B8B7B2; --swatch-accent: #C89B6E;"
+            >
+              <span class="swatch-btn__core"></span>
+            </button>
+            <button
+              type="button"
+              class="swatch-btn"
+              role="radio"
+              aria-checked="false"
+              aria-label="Cobalt Nocturne"
+              data-variant-select="cobalt-nocturne"
+              style="--swatch-primary: #23252A; --swatch-accent: #4D82B8;"
+            >
+              <span class="swatch-btn__core"></span>
+            </button>
+            <button
+              type="button"
+              class="swatch-btn"
+              role="radio"
+              aria-checked="false"
+              aria-label="Sage Mineral"
+              data-variant-select="sage-mineral"
+              style="--swatch-primary: #6E7B71; --swatch-accent: #B5835A;"
+            >
+              <span class="swatch-btn__core"></span>
+            </button>
+          </div>
+        </aside>
+
+        <div class="hero__bottom-bar">
+          <a href="#arc-01" class="scroll-cue">
+            <span class="scroll-cue__line" aria-hidden="true"></span>
+            <span>Scroll to explore</span>
+          </a>
+          <span class="hero__coords">COPENHAGEN ACOUSTIC LAB · 55.6761° N, 12.5683° E</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         4. SCROLLING BRAND TICKER
+         ==================================================================== -->
+    <div class="brand-ticker" aria-label="Product Highlights Marquee">
+      <div class="brand-ticker__track">
+        <div class="brand-ticker__group">
+          <span class="brand-ticker__item">5-Axis CNC Grade-5 Titanium <span class="brand-ticker__sep"></span></span>
+          <span class="brand-ticker__item">50mm Pure Beryllium Transducers <span class="brand-ticker__sep"></span></span>
+          <span class="brand-ticker__item">Open-Axis Spatial Soundstage <span class="brand-ticker__sep"></span></span>
+          <span class="brand-ticker__item">Hand-Lasted Italian Lambskin <span class="brand-ticker__sep"></span></span>
+          <span class="brand-ticker__item">Individually Calibrated in Copenhagen <span class="brand-ticker__sep"></span></span>
+        </div>
+        <div class="brand-ticker__group" aria-hidden="true">
+          <span class="brand-ticker__item">5-Axis CNC Grade-5 Titanium <span class="brand-ticker__sep"></span></span>
+          <span class="brand-ticker__item">50mm Pure Beryllium Transducers <span class="brand-ticker__sep"></span></span>
+          <span class="brand-ticker__item">Open-Axis Spatial Soundstage <span class="brand-ticker__sep"></span></span>
+          <span class="brand-ticker__item">Hand-Lasted Italian Lambskin <span class="brand-ticker__sep"></span></span>
+          <span class="brand-ticker__item">Individually Calibrated in Copenhagen <span class="brand-ticker__sep"></span></span>
+        </div>
+      </div>
+    </div>
+
+    <!-- ====================================================================
+         5. HORIZONTALLY DRAGGABLE PRODUCT GALLERY (LIGHT CONTRAST SECTION)
+         ==================================================================== -->
+    <section class="gallery-section" id="arc-01" aria-labelledby="gallery-headline">
+      <div class="container">
+        <div class="gallery-section__header reveal">
+          <div>
+            <span class="eyebrow eyebrow--dark">01 / Visual Archive</span>
+            <h2 class="gallery-section__title" id="gallery-headline">
+              Form Follows <span class="editorial-serif">Acoustic</span> Truth.
+            </h2>
+          </div>
+
+          <div class="gallery-section__intro-col">
+            <p class="gallery-section__intro">
+              Every chamfer, twin tension rod, and micro-woven grille exists to serve mechanical stillness. Drag or swipe through the Edition 01 studio archive.
+            </p>
+            <div class="gallery-controls">
+              <span class="gallery-counter" id="gallery-counter" aria-live="polite">01 / 05</span>
+              <button type="button" class="gallery-btn" id="gallery-prev" aria-label="Previous gallery view">
+                ←
+              </button>
+              <button type="button" class="gallery-btn" id="gallery-next" aria-label="Next gallery view">
+                →
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div
+        class="gallery-viewport"
+        id="gallery-viewport"
+        tabindex="0"
+        role="region"
+        aria-label="Draggable product photography gallery. Use left and right arrow keys or drag to scroll."
+      >
+        <div class="gallery-track">
+          <!-- Card 1: Profile -->
+          <article class="gallery-card gallery-card--wide">
+            <div class="gallery-card__media">
+              <img
+                src="./assets/images/gallery-profile.jpg"
+                alt="Three-quarter studio profile of SONANCE ARC-01 resting on raw travertine stone"
+                class="gallery-card__img"
+                width="960"
+                height="660"
+              />
+              <span class="gallery-card__tag">Profile View</span>
+            </div>
+            <div class="gallery-card__meta">
+              <div>
+                <h3 class="gallery-card__caption">Twin-Rod Architectural Silhouette</h3>
+                <p class="gallery-card__sub">Balanced 365g clamping geometry on raw travertine.</p>
+              </div>
+              <span class="gallery-card__index">01</span>
+            </div>
+          </article>
+
+          <!-- Card 2: Material Macro -->
+          <article class="gallery-card">
+            <div class="gallery-card__media">
+              <img
+                src="./assets/images/gallery-material.jpg"
+                alt="Macro detail of brushed titanium chamfer, vermilion waveguide ring, and stitched lambskin"
+                class="gallery-card__img"
+                loading="lazy"
+                width="760"
+                height="950"
+              />
+              <span class="gallery-card__tag">Material Detail</span>
+            </div>
+            <div class="gallery-card__meta">
+              <div>
+                <h3 class="gallery-card__caption">Grade-5 Titanium &amp; Lambskin</h3>
+                <p class="gallery-card__sub">Lathe-brushed chamfer meeting copper-vermilion alloy.</p>
+              </div>
+              <span class="gallery-card__index">02</span>
+            </div>
+          </article>
+
+          <!-- Card 3: Acoustic Construction -->
+          <article class="gallery-card gallery-card--wide">
+            <div class="gallery-card__media">
+              <img
+                src="./assets/images/gallery-construction.jpg"
+                alt="Internal 50mm beryllium speaker diaphragm and wound copper voice coil flatlay"
+                class="gallery-card__img"
+                loading="lazy"
+                width="960"
+                height="660"
+              />
+              <span class="gallery-card__tag">Construction Detail</span>
+            </div>
+            <div class="gallery-card__meta">
+              <div>
+                <h3 class="gallery-card__caption">50mm Beryllium Transducer Core</h3>
+                <p class="gallery-card__sub">Hand-matched drivers within ±0.15 dB left-to-right tolerance.</p>
+              </div>
+              <span class="gallery-card__index">03</span>
+            </div>
+          </article>
+
+          <!-- Card 4: Lifestyle In-Situ -->
+          <article class="gallery-card">
+            <div class="gallery-card__media">
+              <img
+                src="./assets/images/lifestyle-editorial.jpg"
+                alt="Creative director wearing SONANCE ARC-01 headphones inside a sunlit concrete listening loft"
+                class="gallery-card__img"
+                loading="lazy"
+                width="760"
+                height="950"
+              />
+              <span class="gallery-card__tag">In-Situ Portrait</span>
+            </div>
+            <div class="gallery-card__meta">
+              <div>
+                <h3 class="gallery-card__caption">Private Reference Sanctuary</h3>
+                <p class="gallery-card__sub">Photographed at Nordhavn Analog Listening Loft.</p>
+              </div>
+              <span class="gallery-card__index">04</span>
+            </div>
+          </article>
+
+          <!-- Card 5: Monolith Carrying Case -->
+          <article class="gallery-card">
+            <div class="gallery-card__media">
+              <img
+                src="./assets/images/gallery-case.jpg"
+                alt="Charcoal felted wool monolith carrying case with anodized aluminum clasp"
+                class="gallery-card__img"
+                loading="lazy"
+                width="760"
+                height="950"
+              />
+              <span class="gallery-card__tag">Atelier Packaging</span>
+            </div>
+            <div class="gallery-card__meta">
+              <div>
+                <h3 class="gallery-card__caption">Felted Wool Monolith Case</h3>
+                <p class="gallery-card__sub">Molded merino wool shell with magnetic alloy latch.</p>
+              </div>
+              <span class="gallery-card__index">05</span>
+            </div>
+          </article>
+        </div>
+      </div>
+
+      <div class="container">
+        <div class="gallery-progress" aria-hidden="true">
+          <div class="gallery-progress__bar" id="gallery-progress-bar"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         6. PRODUCT TECHNOLOGY / FEATURE STORY (3D EXPLODED ASSEMBLY)
+         ==================================================================== -->
+    <section class="tech-section" id="technology" aria-labelledby="tech-headline">
+      <div class="container tech-grid">
+        <!-- Sticky Interactive 3D Exploded CAD Stage -->
+        <div class="tech-visual reveal">
+          <div class="tech-visual__hud-top">
+            <span>3D CAD Assembly // Cutaway</span>
+            <span class="tech-visual__active-part" id="tech-active-part">50MM PURE BERYLLIUM DOME &amp; VOICE COIL</span>
+          </div>
+
+          <div class="tech-visual__canvas-wrap" title="Drag to rotate 3D exploded acoustic chamber">
+            <canvas id="tech-canvas" aria-label="Interactive 3D exploded engineering view of the ARC-01 acoustic chamber"></canvas>
+          </div>
+
+          <div class="tech-visual__hud-bottom">
+            <div class="explode-control">
+              <label for="explode-slider" class="explode-control__label">Explode Axis</label>
+              <input
+                type="range"
+                id="explode-slider"
+                class="explode-slider"
+                min="0"
+                max="100"
+                value="85"
+                aria-label="Adjust 3D component explosion separation"
+              />
+            </div>
+            <button
+              type="button"
+              class="explode-toggle-btn"
+              id="explode-toggle-btn"
+              aria-pressed="true"
+            >
+              Assemble
+            </button>
+          </div>
+        </div>
+
+        <!-- Asymmetric Feature Narrative Column -->
+        <div class="tech-content reveal reveal-delay-1">
+          <span class="eyebrow">02 / Acoustic Engineering</span>
+          <h2 class="tech-content__headline" id="tech-headline">
+            <span>Engineered Beyond</span>
+            <span>the <em class="tech-content__emphasis">Audible</em> Threshold.</span>
+          </h2>
+          <p class="tech-content__lead">
+            Select an architectural layer below to inspect how six precision-milled assemblies converge into a zero-resonance acoustic instrument.
+          </p>
+
+          <div class="feature-list" role="list">
+            <button
+              type="button"
+              class="feature-row is-active"
+              data-feature-id="driver"
+              role="listitem"
+            >
+              <span class="feature-row__num">01</span>
+              <div>
+                <h3 class="feature-row__title">50mm Pure Beryllium Transducers</h3>
+                <p class="feature-row__desc">
+                  Vapor-deposited W-profile beryllium diaphragms achieve ultra-fast transient recovery across 5 Hz – 52 kHz with less than 0.04% total harmonic distortion.
+                </p>
+                <span class="feature-row__spec">THD &lt; 0.04% @ 1 kHz / 100 dB SPL</span>
+              </div>
+              <span class="feature-row__icon" aria-hidden="true">↗</span>
+            </button>
+
+            <button
+              type="button"
+              class="feature-row"
+              data-feature-id="chamber"
+              role="listitem"
+            >
+              <span class="feature-row__num">02</span>
+              <div>
+                <h3 class="feature-row__title">Monoblock CNC Titanium Chambers</h3>
+                <p class="feature-row__desc">
+                  Milled over four hours from a solid billet of Grade-5 Ti-6Al-4V alloy to eliminate parasitic cabinet resonance while maintaining effortless balance.
+                </p>
+                <span class="feature-row__spec">5-AXIS MILLED TI-6AL-4V BILLET</span>
+              </div>
+              <span class="feature-row__icon" aria-hidden="true">↗</span>
+            </button>
+
+            <button
+              type="button"
+              class="feature-row"
+              data-feature-id="waveguide"
+              role="listitem"
+            >
+              <span class="feature-row__num">03</span>
+              <div>
+                <h3 class="feature-row__title">Open-Axis Spatial Waveguide</h3>
+                <p class="feature-row__desc">
+                  Our signature flared chamfer ring and micro-woven stainless acoustic grille decompress back-wave pressure for an expansive, holographic soundstage.
+                </p>
+                <span class="feature-row__spec">OPEN-AXIS LAMINAR AIRFLOW</span>
+              </div>
+              <span class="feature-row__icon" aria-hidden="true">↗</span>
+            </button>
+
+            <button
+              type="button"
+              class="feature-row"
+              data-feature-id="cushion"
+              role="listitem"
+            >
+              <span class="feature-row__num">04</span>
+              <div>
+                <h3 class="feature-row__title">Hand-Lasted Italian Lambskin Seal</h3>
+                <p class="feature-row__desc">
+                  Breathable full-grain lambskin wraps dual-density slow-rebound acoustic foam, magnetically seated for instant serviceability and zero-fatigue marathons.
+                </p>
+                <span class="feature-row__spec">MAGNETIC BAYONET MOUNT · 365G TOTAL</span>
+              </div>
+              <span class="feature-row__icon" aria-hidden="true">↗</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         7. VARIANT / COLORWAY SELECTOR STUDIO
+         ==================================================================== -->
+    <section class="variant-section" id="finishes" aria-labelledby="variant-section-title">
+      <div class="container">
+        <div class="variant-section__header reveal">
+          <div>
+            <span class="eyebrow">03 / Material Palette</span>
+            <h2 class="variant-section__title" id="variant-section-title">
+              Curated <span class="editorial-serif">Atelier</span> Finishes
+            </h2>
+          </div>
+          <p class="variant-section__subtitle">
+            Four PVD and mineral-anodized surface treatments. Selecting a finish updates your live 3D inspection model and bespoke purchase allocation.
+          </p>
+        </div>
+
+        <div class="variant-studio reveal reveal-delay-1">
+          <!-- Live 3D Studio Turntable -->
+          <div class="variant-preview-stage" title="Drag to rotate finish preview in 3D">
+            <div class="variant-preview-stage__top">
+              <span class="variant-preview-stage__code" id="studio-variant-code">ARC-01 // ED.01-OV</span>
+              <span class="variant-preview-stage__code">LIVE 3D PVD PREVIEW</span>
+            </div>
+
+            <canvas id="variant-canvas" aria-label="Live 3D colorway turntable preview"></canvas>
+
+            <div class="variant-preview-stage__bottom">
+              <p class="variant-preview-stage__finish-note" id="studio-variant-note">
+                PVD-brushed dark Grade-5 titanium paired with our signature copper-vermilion anodized acoustic flare.
+              </p>
+            </div>
+          </div>
+
+          <!-- 4 Interactive Colorway Cards -->
+          <div class="variant-cards" role="radiogroup" aria-label="Choose Atelier Finish">
+            <button
+              type="button"
+              class="variant-card is-selected"
+              role="radio"
+              aria-checked="true"
+              data-variant-select="obsidian-vermilion"
+              style="--swatch-primary: #4E4C49; --swatch-cushion: #18191C; --swatch-accent: #C9522B;"
+            >
+              <span class="variant-card__orb" aria-hidden="true"></span>
+              <div>
+                <h3 class="variant-card__name">Obsidian Vermilion</h3>
+                <p class="variant-card__materials">Smoked Brushed Titanium · Burnt Vermilion Ring · Charcoal Lambskin</p>
+              </div>
+              <span class="variant-card__status">Selected</span>
+            </button>
+
+            <button
+              type="button"
+              class="variant-card"
+              role="radio"
+              aria-checked="false"
+              data-variant-select="raw-titanium"
+              style="--swatch-primary: #B8B7B2; --swatch-cushion: #2B2B2E; --swatch-accent: #C89B6E;"
+            >
+              <span class="variant-card__orb" aria-hidden="true"></span>
+              <div>
+                <h3 class="variant-card__name">Raw Titanium</h3>
+                <p class="variant-card__materials">Bead-Blasted Silver Titanium · Champagne Brass Ring · Stone Lambskin</p>
+              </div>
+              <span class="variant-card__status">Select</span>
+            </button>
+
+            <button
+              type="button"
+              class="variant-card"
+              role="radio"
+              aria-checked="false"
+              data-variant-select="cobalt-nocturne"
+              style="--swatch-primary: #23252A; --swatch-cushion: #111215; --swatch-accent: #4D82B8;"
+            >
+              <span class="variant-card__orb" aria-hidden="true"></span>
+              <div>
+                <h3 class="variant-card__name">Cobalt Nocturne</h3>
+                <p class="variant-card__materials">Matte Carbon PVD Titanium · Deep Cobalt Ring · Midnight Lambskin</p>
+              </div>
+              <span class="variant-card__status">Select</span>
+            </button>
+
+            <button
+              type="button"
+              class="variant-card"
+              role="radio"
+              aria-checked="false"
+              data-variant-select="sage-mineral"
+              style="--swatch-primary: #6E7B71; --swatch-cushion: #231F1D; --swatch-accent: #B5835A;"
+            >
+              <span class="variant-card__orb" aria-hidden="true"></span>
+              <div>
+                <h3 class="variant-card__name">Sage Mineral</h3>
+                <p class="variant-card__materials">Celadon Anodized Alloy · Warm Bronze Ring · Espresso Lambskin</p>
+              </div>
+              <span class="variant-card__status">Select</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         8. BRAND STATEMENT / LIFESTYLE STORY
+         ==================================================================== -->
+    <section class="lifestyle-section" id="about" aria-labelledby="lifestyle-quote">
+      <div class="container lifestyle-grid">
+        <div class="lifestyle-media reveal">
+          <div class="lifestyle-media__frame">
+            <img
+              src="./assets/images/lifestyle-editorial.jpg"
+              alt="Acoustic director listening through SONANCE ARC-01 headphones in a brutalist concrete studio"
+              class="lifestyle-media__img"
+              loading="lazy"
+              width="860"
+              height="1030"
+            />
+          </div>
+          <div class="lifestyle-media__caption">
+            <span>FIG. 08 — NORDHAVN LISTENING ROOM</span>
+            <span>35MM ANALOG ARCHIVE</span>
+          </div>
+        </div>
+
+        <div class="lifestyle-copy reveal reveal-delay-1">
+          <span class="eyebrow">04 / Atelier Philosophy</span>
+          <blockquote class="lifestyle-copy__quote" id="lifestyle-quote">
+            “We do not build disposable electronics. We build <span class="editorial-serif">private concert halls</span> engineered to outlive formats.”
+          </blockquote>
+          <p class="lifestyle-copy__story">
+            Founded in Copenhagen by acoustic architects and horological machinists, SONANCE rejects glued plastic obsolescence. Every ARC-01 is assembled with mechanical fasteners, modular magnetic cushions, and pure passive transducer physics—so the instrument you audition today remains serviceable decades from now.
+          </p>
+
+          <div class="lifestyle-copy__metrics">
+            <div>
+              <div class="metric-item__val">5–52k</div>
+              <div class="metric-item__label">Frequency Response (Hz)</div>
+            </div>
+            <div>
+              <div class="metric-item__val">32 Ω</div>
+              <div class="metric-item__label">Reference Impedance</div>
+            </div>
+            <div>
+              <div class="metric-item__val">100%</div>
+              <div class="metric-item__label">Modular Serviceability</div>
+            </div>
+          </div>
+
+          <button type="button" class="btn btn--secondary" id="open-manifesto-btn">
+            <span>Read the Acoustic Manifesto</span>
+            <span class="btn__arrow" aria-hidden="true">↗</span>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ====================================================================
+         9. FUNCTIONAL PURCHASE SECTION
+         ==================================================================== -->
+    <section class="purchase-section" id="purchase" aria-labelledby="purchase-heading">
+      <div class="container purchase-grid">
+        <!-- Left: Active Finish Preview & Box Manifest -->
+        <div class="purchase-showcase reveal">
+          <div class="purchase-showcase__visual">
+            <img
+              src="./assets/images/gallery-profile.jpg"
+              alt="Selected SONANCE ARC-01 edition preview"
+              class="purchase-showcase__img"
+              id="purchase-showcase-img"
+              loading="lazy"
+              width="900"
+              height="675"
+            />
+            <span class="purchase-showcase__badge" id="purchase-showcase-badge">
+              ARC-01 // ED.01-OV — Obsidian Vermilion
+            </span>
+          </div>
+
+          <div class="purchase-manifest">
+            <h3 class="purchase-manifest__title">Included in the Monolith Box</h3>
+            <ul class="purchase-manifest__list">
+              <li>SONANCE ARC-01 Headphones</li>
+              <li>Felted Merino Wool Monolith Case</li>
+              <li>2.0m Braided OFC 3.5mm Cable</li>
+              <li>Machined 6.35mm Studio Adapter</li>
+              <li>Serialized Calibration Certificate</li>
+              <li>Microfiber &amp; Lambskin Care Kit</li>
+            </ul>
+          </div>
+        </div>
+
+        <!-- Right: Accessible Interactive Purchase Panel -->
+        <div class="purchase-panel reveal reveal-delay-1">
+          <div class="purchase-panel__top">
+            <div>
+              <span class="eyebrow" style="margin-bottom: 0.5rem;">05 / Direct Allocation</span>
+              <h2 class="purchase-panel__product" id="purchase-heading">SONANCE ARC-01</h2>
+              <p class="purchase-panel__variant-label" id="purchase-variant-sub">
+                Obsidian Vermilion · Signature Edition
+              </p>
+            </div>
+            <div class="purchase-panel__price" id="purchase-price" aria-live="polite">$890</div>
+          </div>
+
+          <!-- Variant / Colorway Selection -->
+          <div class="purchase-group">
+            <div class="purchase-group__label">
+              <span>01. Select Atelier Finish</span>
+              <span class="purchase-group__value" id="purchase-variant-value">Obsidian Vermilion</span>
+            </div>
+            <div class="swatch-row" role="radiogroup" aria-label="Purchase Finish Selection">
+              <button
+                type="button"
+                class="swatch-btn is-selected"
+                role="radio"
+                aria-checked="true"
+                aria-label="Obsidian Vermilion"
+                data-variant-select="obsidian-vermilion"
+                style="--swatch-primary: #4E4C49; --swatch-accent: #C9522B;"
+              >
+                <span class="swatch-btn__core"></span>
+              </button>
+              <button
+                type="button"
+                class="swatch-btn"
+                role="radio"
+                aria-checked="false"
+                aria-label="Raw Titanium"
+                data-variant-select="raw-titanium"
+                style="--swatch-primary: #B8B7B2; --swatch-accent: #C89B6E;"
+              >
+                <span class="swatch-btn__core"></span>
+              </button>
+              <button
+                type="button"
+                class="swatch-btn"
+                role="radio"
+                aria-checked="false"
+                aria-label="Cobalt Nocturne"
+                data-variant-select="cobalt-nocturne"
+                style="--swatch-primary: #23252A; --swatch-accent: #4D82B8;"
+              >
+                <span class="swatch-btn__core"></span>
+              </button>
+              <button
+                type="button"
+                class="swatch-btn"
+                role="radio"
+                aria-checked="false"
+                aria-label="Sage Mineral"
+                data-variant-select="sage-mineral"
+                style="--swatch-primary: #6E7B71; --swatch-accent: #B5835A;"
+              >
+                <span class="swatch-btn__core"></span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Configuration / Acoustic Kit Selection -->
+          <div class="purchase-group">
+            <div class="purchase-group__label">
+              <span>02. Acoustic Configuration</span>
+              <span class="purchase-group__value" id="purchase-option-value">Standard Atelier Kit</span>
+            </div>
+            <div class="option-grid" role="radiogroup" aria-label="Select Acoustic Kit Configuration">
+              <button
+                type="button"
+                class="option-btn is-selected"
+                role="radio"
+                aria-checked="true"
+                data-option-select="standard-studio"
+              >
+                <div>
+                  <span class="option-btn__name">Standard Atelier Kit</span>
+                  <span class="option-btn__detail">Braided OFC 3.5mm / 6.35mm cable + Wool Monolith Case</span>
+                </div>
+                <span class="option-btn__delta">Included</span>
+              </button>
+
+              <button
+                type="button"
+                class="option-btn"
+                role="radio"
+                aria-checked="false"
+                data-option-select="mastering-xlr"
+              >
+                <div>
+                  <span class="option-btn__name">Balanced XLR Mastering Kit</span>
+                  <span class="option-btn__detail">Adds Silver-Plated 4-Pin XLR + 4.4mm Pentaconn Cables</span>
+                </div>
+                <span class="option-btn__delta">+$70</span>
+              </button>
+
+              <button
+                type="button"
+                class="option-btn"
+                role="radio"
+                aria-checked="false"
+                data-option-select="monogram-edition"
+              >
+                <div>
+                  <span class="option-btn__name">Bespoke Monogram Edition</span>
+                  <span class="option-btn__detail">Precision laser-etched 3-character initials on titanium yoke</span>
+                </div>
+                <span class="option-btn__delta">+$40</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Quantity + Add to Bag -->
+          <div class="purchase-actions">
+            <div class="qty-control" role="group" aria-label="Product Quantity">
+              <button type="button" class="qty-control__btn" id="qty-dec-btn" aria-label="Decrease quantity">
+                −
+              </button>
+              <label for="purchase-qty-input" class="sr-only">Quantity</label>
+              <input
+                type="text"
+                id="purchase-qty-input"
+                class="qty-control__input"
+                value="1"
+                readonly
+                aria-live="polite"
+              />
+              <button type="button" class="qty-control__btn" id="qty-inc-btn" aria-label="Increase quantity">
+                +
+              </button>
+            </div>
+
+            <button type="button" class="btn btn--primary add-to-cart-btn" id="add-to-cart-btn">
+              <span id="add-to-cart-text">Add to Bag — $890</span>
+              <span class="btn__arrow" aria-hidden="true">↗</span>
+            </button>
+          </div>
+
+          <!-- Reassurance Guarantees -->
+          <div class="reassurance-list">
+            <div class="reassurance-item">
+              <span class="reassurance-item__title">Free Express Courier</span>
+              <span class="reassurance-item__sub">Insured worldwide dispatch within 48 hours.</span>
+            </div>
+            <div class="reassurance-item">
+              <span class="reassurance-item__title">45-Day Home Audition</span>
+              <span class="reassurance-item__sub">Complimentary return pickup if unconvinced.</span>
+            </div>
+            <div class="reassurance-item">
+              <span class="reassurance-item__title">3-Year Atelier Warranty</span>
+              <span class="reassurance-item__sub">Encrypted checkout &amp; serialized support.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ======================================================================
+       10. HIGH-CONTRAST EDITORIAL FOOTER
+       ====================================================================== -->
+  <footer class="site-footer" id="contact">
+    <div class="container">
+      <div class="site-footer__top">
+        <div>
+          <p class="site-footer__brand-line">Silence, Sculpted in Titanium.</p>
+          <p class="site-footer__sub">
+            SONANCE Acoustic Atelier — Designing heirloom spatial listening instruments in Copenhagen, Denmark.
+          </p>
+        </div>
+
+        <form class="newsletter-form" id="newsletter-form" novalidate>
+          <label for="newsletter-email" class="newsletter-form__label">
+            Private Atelier Dispatch &amp; Edition Releases
+          </label>
+          <div class="newsletter-form__row">
+            <input
+              type="email"
+              id="newsletter-email"
+              class="newsletter-form__input"
+              placeholder="architect@studio.com"
+              autocomplete="email"
+              required
+            />
+            <button type="submit" class="btn btn--primary btn--sm">Subscribe</button>
+          </div>
+          <p class="newsletter-form__feedback" id="newsletter-feedback" role="status" aria-live="polite"></p>
+        </form>
+      </div>
+
+      <div class="site-footer__links-grid">
+        <div>
+          <h3 class="footer-col__heading">Instrument</h3>
+          <ul class="footer-col__list">
+            <li><a href="#arc-01" class="footer-col__link">ARC-01 Visual Archive</a></li>
+            <li><a href="#technology" class="footer-col__link">3D Acoustic Cutaway</a></li>
+            <li><a href="#finishes" class="footer-col__link">Atelier PVD Finishes</a></li>
+            <li><a href="#purchase" class="footer-col__link">Configure Allocation</a></li>
+          </ul>
+        </div>
+
+        <div>
+          <h3 class="footer-col__heading">Atelier</h3>
+          <ul class="footer-col__list">
+            <li><a href="#about" class="footer-col__link">Copenhagen Listening Loft</a></li>
+            <li><a href="#purchase" class="footer-col__link">45-Day Audition Policy</a></li>
+            <li><a href="mailto:concierge@sonance-atelier.example" class="footer-col__link">Client Concierge</a></li>
+            <li><a href="#contact" class="footer-col__link">Press &amp; Architecture Kit</a></li>
+          </ul>
+        </div>
+
+        <div>
+          <h3 class="footer-col__heading">Channels</h3>
+          <ul class="footer-col__list">
+            <li><a href="https://instagram.com" target="_blank" rel="noopener noreferrer" class="footer-col__link">Instagram ↗</a></li>
+            <li><a href="https://x.com" target="_blank" rel="noopener noreferrer" class="footer-col__link">X / Editorial Journal ↗</a></li>
+            <li><a href="https://are.na" target="_blank" rel="noopener noreferrer" class="footer-col__link">Are.na Research Index ↗</a></li>
+            <li><a href="https://soundcloud.com" target="_blank" rel="noopener noreferrer" class="footer-col__link">Reference Test Masters ↗</a></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="site-footer__wordmark-banner" aria-hidden="true">SONANCE</div>
+
+      <div class="site-footer__bottom">
+        <span>© 2026 SONANCE ACOUSTIC ATELIER. ALL RIGHTS RESERVED.</span>
+        <span>EDITION 01 CAMPAIGN · INTERACTIVE THREE.JS WEBGL EXPERIENCE</span>
+      </div>
+    </div>
+  </footer>
+
+  <!-- ======================================================================
+       SLIDE-OVER WORKING CART DRAWER
+       ====================================================================== -->
+  <div class="drawer-backdrop" id="drawer-backdrop" aria-hidden="true"></div>
+  <aside
+    class="cart-drawer"
+    id="cart-drawer"
+    role="dialog"
+    aria-modal="true"
+    aria-hidden="true"
+    aria-labelledby="cart-drawer-title"
+  >
+    <div class="cart-drawer__header">
+      <h2 class="cart-drawer__title" id="cart-drawer-title">Atelier Bag</h2>
+      <button type="button" class="cart-drawer__close" id="cart-close-btn" aria-label="Close shopping bag">
+        ✕
+      </button>
+    </div>
+    <div class="cart-drawer__shipping-bar">
+      ✓ Complimentary Insured Express Courier Unlocked
+    </div>
+    <div class="cart-drawer__body" id="cart-drawer-body"></div>
+    <div class="cart-drawer__footer" id="cart-drawer-footer"></div>
+  </aside>
+
+  <!-- ======================================================================
+       ACOUSTIC MANIFESTO MODAL
+       ====================================================================== -->
+  <div
+    class="modal-overlay"
+    id="manifesto-modal"
+    role="dialog"
+    aria-modal="true"
+    aria-hidden="true"
+    aria-labelledby="manifesto-modal-title"
+  >
+    <div class="modal-card">
+      <button type="button" class="modal-card__close" id="close-manifesto-btn" aria-label="Close manifesto">
+        ✕
+      </button>
+      <span class="eyebrow" style="margin-bottom: 1rem;">SONANCE Document 01</span>
+      <h2 id="manifesto-modal-title" style="font-family: var(--font-heading); font-size: 1.85rem; line-height: 1.15; margin-bottom: 1.15rem;">
+        Against Disposable Sound.
+      </h2>
+      <p style="color: var(--muted-color); margin-bottom: 1rem;">
+        Modern personal audio trades longevity for sealed batteries and synthetic DSP coloration. When the cell degrades in thirty-six months, the transducer is discarded with it.
+      </p>
+      <p style="color: var(--muted-color); margin-bottom: 1.75rem;">
+        ARC-01 returns to pure mechanical truth: Grade-5 titanium billets, pure vapor-deposited beryllium domes, and serviceable Torx hardware. Plug into a desktop tube amplifier, mastering console, or portable balanced DAC—and hear the room itself breathe.
+      </p>
+      <a href="#purchase" class="btn btn--primary btn--sm" onclick="document.getElementById('close-manifesto-btn').click()">
+        Reserve Edition 01
+      </a>
+    </div>
+  </div>
+
+  <!-- ======================================================================
+       MODULAR JAVASCRIPT & THREE.JS ENGINE (OFFLINE + FILE:// + HTTP READY)
+       ====================================================================== -->
+  <script defer src="./vendor/three.min.js"></script>
+  <script defer src="./js/brand-data.js"></script>
+  <script defer src="./js/three-textures.js"></script>
+  <script defer src="./js/three-product.js"></script>
+  <script defer src="./js/three-stages.js"></script>
+  <script defer src="./js/gallery.js"></script>
+  <script defer src="./js/cart.js"></script>
+  <script defer src="./js/app.js"></script>
+</body>
+</html>
+
