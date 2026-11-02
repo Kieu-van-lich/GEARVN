@@ -76,7 +76,7 @@
       const total = getTotalQuantity();
       countBadge.textContent = total;
       if (openBtn) {
-        openBtn.setAttribute('aria-label', `Shopping bag, ${total} item${total === 1 ? '' : 's'}`);
+        openBtn.setAttribute('aria-label', `Túi mua sắm, ${total} món đồ`);
       }
       if (bump) {
         countBadge.classList.remove('is-bumped');
@@ -95,13 +95,13 @@
       if (checkoutCompletedOrder) {
         bodyEl.innerHTML = `
           <div class="checkout-confirmation" role="status" aria-live="polite">
-            <div class="checkout-confirmation__tag">Atelier Allocation Reserved · Prototype</div>
-            <h3 class="checkout-confirmation__title">Order Reference #${checkoutCompletedOrder.ref}</h3>
+            <div class="checkout-confirmation__tag">Đã Giữ Chỗ Phân Phối Atelier · Bản Thử Nghiệm</div>
+            <h3 class="checkout-confirmation__title">Mã Đơn Hàng #${checkoutCompletedOrder.ref}</h3>
             <p class="checkout-confirmation__desc">
-              Your bespoke SONANCE ARC-01 allocation (${checkoutCompletedOrder.count} unit${checkoutCompletedOrder.count > 1 ? 's' : ''}, ${formatMoney(checkoutCompletedOrder.total)}) has been logged in prototype checkout mode. No real payment was processed.
+              Suất đặt chế tác riêng SONANCE ARC-01 của bạn (${checkoutCompletedOrder.count} sản phẩm, ${formatMoney(checkoutCompletedOrder.total)}) đã được ghi nhận ở chế độ thử nghiệm. Chưa có giao dịch thực tế nào bị trừ tiền.
             </p>
             <button type="button" class="btn btn--secondary btn--sm" id="cart-continue-btn">
-              Return to Atelier
+              Quay Lại Xưởng Atelier
             </button>
           </div>
         `;
@@ -114,9 +114,9 @@
       if (items.length === 0) {
         bodyEl.innerHTML = `
           <div class="cart-empty">
-            <p style="font-family: var(--font-heading); font-size: 1.15rem; color: var(--text-color);">Your Atelier Bag is Empty</p>
-            <p style="font-size: 0.875rem; max-width: 28ch;">Select a titanium finish and acoustic configuration to begin your private audition.</p>
-            <a href="#purchase" class="btn btn--secondary btn--sm" id="empty-configure-btn">Configure ARC-01</a>
+            <p style="font-family: var(--font-heading); font-size: 1.15rem; color: var(--text-color);">Túi Atelier Của Bạn Đang Trống</p>
+            <p style="font-size: 0.875rem; max-width: 28ch;">Chọn một màu hoàn thiện titanium và cấu hình âm học để bắt đầu hành trình thẩm âm riêng biệt.</p>
+            <a href="#purchase" class="btn btn--secondary btn--sm" id="empty-configure-btn">Cấu hình ARC-01</a>
           </div>
         `;
         footerEl.innerHTML = '';
@@ -139,12 +139,12 @@
                 </div>
                 <div class="cart-item__meta">${item.optionName}</div>
                 <div class="cart-item__controls">
-                  <div class="cart-item__qty" role="group" aria-label="Quantity for ${item.variantName}">
-                    <button type="button" data-action="dec" data-idx="${idx}" aria-label="Decrease quantity">−</button>
+                  <div class="cart-item__qty" role="group" aria-label="Số lượng cho ${item.variantName}">
+                    <button type="button" data-action="dec" data-idx="${idx}" aria-label="Giảm số lượng">−</button>
                     <span>${item.quantity}</span>
-                    <button type="button" data-action="inc" data-idx="${idx}" aria-label="Increase quantity">+</button>
+                    <button type="button" data-action="inc" data-idx="${idx}" aria-label="Tăng số lượng">+</button>
                   </div>
-                  <button type="button" class="cart-item__remove" data-action="remove" data-idx="${idx}">Remove</button>
+                  <button type="button" class="cart-item__remove" data-action="remove" data-idx="${idx}">Xóa</button>
                 </div>
               </div>
             </div>
@@ -155,22 +155,22 @@
       const subtotal = getSubtotal();
       footerEl.innerHTML = `
         <div class="cart-summary-row">
-          <span>Express DHL Insured Courier</span>
-          <span style="color: #6EE7B7; font-family: var(--font-mono); font-size: 0.75rem;">COMPLIMENTARY</span>
+          <span>Chuyển phát Hỏa tốc Bảo hiểm DHL</span>
+          <span style="color: #6EE7B7; font-family: var(--font-mono); font-size: 0.75rem;">MIỄN PHÍ</span>
         </div>
         <div class="cart-summary-row">
-          <span>45-Day Home Audition</span>
-          <span>Included</span>
+          <span>45 Ngày Thẩm Âm Tại Nhà</span>
+          <span>Bao gồm</span>
         </div>
         <div class="cart-summary-row cart-summary-row--total">
-          <span>Estimated Total</span>
+          <span>Tổng cộng Dự tính</span>
           <span>${formatMoney(subtotal)}</span>
         </div>
         <button type="button" class="btn btn--primary" style="width: 100%;" id="prototype-checkout-btn">
-          Proceed to Checkout — Prototype
+          Tiến Hành Đặt Hàng — Thử Nghiệm
           <span class="btn__arrow" aria-hidden="true">↗</span>
         </button>
-        <p class="checkout-prototype-note">PROTOTYPE ACTION · NO LIVE PAYMENT GATEWAY CHARGED</p>
+        <p class="checkout-prototype-note">THAO TÁC THỬ NGHIỆM · KHÔNG TRỪ TIỀN TÀI KHOẢN THỰC</p>
       `;
 
       const checkoutBtn = document.getElementById('prototype-checkout-btn');

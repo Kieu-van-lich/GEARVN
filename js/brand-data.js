@@ -10,22 +10,22 @@
   SONANCE.DATA = {
     brandName: 'SONANCE',
     productName: 'ARC-01',
-    productCategory: 'Architectural Open-Back Spatial Headphones',
-    targetCustomer: 'Sound architects, mastering engineers, and modern design purists',
+    productCategory: 'Tai nghe Không gian Mở Chuẩn Kiến trúc',
+    targetCustomer: 'Kiến trúc sư âm thanh, kỹ sư mastering và những người theo đuổi chủ nghĩa thiết kế thuần khiết',
     basePrice: 890,
     currency: '$',
-    slogan: 'Silence, Sculpted in Titanium.',
+    slogan: 'Tĩnh lặng, Khắc họa trên Titanium.',
     shortDescription:
-      'Machined from solid Grade-5 aerospace titanium with 50mm pure beryllium transducers, copper-vermilion acoustic waveguides, and hand-lasted Italian lambskin.',
+      'Gia công từ titanium cấp hàng không vũ trụ Grade-5 nguyên khối, trang bị màng loa beryllium tinh khiết 50mm, ống dẫn âm đồng vermilion và đệm da cừu Ý làm thủ công.',
 
     variants: [
       {
         id: 'obsidian-vermilion',
         code: 'ARC-01 // ED.01-OV',
         name: 'Obsidian Vermilion',
-        shortLabel: 'Signature Edition',
-        materials: 'Smoked Brushed Titanium · Burnt Vermilion Ring · Charcoal Lambskin',
-        finishNote: 'PVD-brushed dark Grade-5 titanium paired with our signature copper-vermilion anodized acoustic flare.',
+        shortLabel: 'Phiên bản Chữ ký',
+        materials: 'Titanium phay xước ám khói · Vòng hợp kim Đỏ Chu Sa · Da cừu Than chì',
+        finishNote: 'Titanium Grade-5 phủ PVD phay xước tối màu kết hợp cùng vòng dẫn âm anodized đỏ chu sa đặc trưng của xưởng.',
         cssAccent: '#D84A2E',
         cssGlow: 'rgba(216, 74, 46, 0.20)',
         swatchPrimary: '#4E4C49',
@@ -49,9 +49,9 @@
         id: 'raw-titanium',
         code: 'ARC-01 // ED.02-RT',
         name: 'Raw Titanium',
-        shortLabel: 'Natural Alloy',
-        materials: ' Bead-Blasted Silver Titanium · Champagne Brass Ring · Stone Lambskin',
-        finishNote: 'Uncoated aerospace titanium lathe-turned to a satin lustre with warm champagne brass acoustic trim.',
+        shortLabel: 'Hợp kim Nguyên bản',
+        materials: 'Titanium bạc thổi hạt satin · Vòng Đồng thau Champagne · Da cừu Sắc đá',
+        finishNote: 'Titanium hàng không nguyên chất tiện phay satin bóng mờ phối cùng viền âm học đồng thau champagne ấm áp.',
         cssAccent: '#C89B6E',
         cssGlow: 'rgba(200, 155, 110, 0.20)',
         swatchPrimary: '#B8B7B2',
@@ -75,9 +75,9 @@
         id: 'cobalt-nocturne',
         code: 'ARC-01 // ED.03-CN',
         name: 'Cobalt Nocturne',
-        shortLabel: 'Studio Stealth',
-        materials: 'Matte Carbon PVD Titanium · Deep Cobalt Ring · Midnight Lambskin',
-        finishNote: 'Ultra-low-reflectance nocturnal carbon PVD finish engineered for dark mastering suites.',
+        shortLabel: 'Phong cách Studio Bí mật',
+        materials: 'Titanium phủ PVD Carbon mờ · Vòng Xanh Cobalt thẫm · Da cừu Đêm sâu',
+        finishNote: 'Bề mặt PVD carbon bóng mờ chống phản quang tối đa, chế tác chuyên dụng cho các phòng thu mastering tối giản.',
         cssAccent: '#4D82B8',
         cssGlow: 'rgba(77, 130, 184, 0.22)',
         swatchPrimary: '#23252A',
@@ -101,9 +101,9 @@
         id: 'sage-mineral',
         code: 'ARC-01 // ED.04-SM',
         name: 'Sage Mineral',
-        shortLabel: 'Architectural Archive',
-        materials: 'Celadon Anodized Alloy · Warm Bronze Ring · Espresso Lambskin',
-        finishNote: 'Organic mineral-oxide anodization inspired by Nordic weathered copper and brutalist slate.',
+        shortLabel: 'Lưu trữ Kiến trúc',
+        materials: 'Hợp kim Anodized Men ngọc · Vòng Đồng cổ Bronze · Da cừu Nâu Espresso',
+        finishNote: 'Xử lý anodized oxit khoáng tự nhiên lấy cảm hứng từ đồng phong hóa Bắc Âu và phiến đá kiến trúc brutalist.',
         cssAccent: '#7C9A82',
         cssGlow: 'rgba(124, 154, 130, 0.21)',
         swatchPrimary: '#6E7B71',
@@ -128,20 +128,20 @@
     options: [
       {
         id: 'standard-studio',
-        name: 'Standard Atelier Kit',
-        detail: 'Braided OFC 3.5mm / 6.35mm cable + Wool Monolith Case',
+        name: 'Bộ Atelier Tiêu Chuẩn',
+        detail: 'Cáp bện OFC 3.5mm / 6.35mm + Hộp đúc Len Monolith',
         priceDelta: 0
       },
       {
         id: 'mastering-xlr',
-        name: 'Balanced XLR Mastering Kit',
-        detail: 'Adds Silver-Plated 4-Pin XLR + 4.4mm Pentaconn Reference Cables',
+        name: 'Bộ Mastering XLR Cân Bằng',
+        detail: 'Bổ sung cáp tham chiếu 4-Pin XLR mạ bạc + 4.4mm Pentaconn',
         priceDelta: 70
       },
       {
         id: 'monogram-edition',
-        name: 'Bespoke Monogram Edition',
-        detail: 'Precision laser-etched 3-character initials on inner titanium yoke',
+        name: 'Phiên Bản Khắc Tên Độc Bản',
+        detail: 'Khắc laser chính xác 3 chữ cái viết tắt mặt trong gọng titanium',
         priceDelta: 40
       }
     ],
@@ -150,10 +150,10 @@
       {
         index: '01',
         id: 'driver',
-        partLabel: '50MM PURE BERYLLIUM DOME & VOICE COIL',
-        title: '50mm Pure Beryllium Transducers',
+        partLabel: 'MÀNG LOA BERYLLIUM TINH KHIẾT 50MM & CUỘN DÂY ĐỒNG',
+        title: 'Màng loa Beryllium Tinh khiết 50mm',
         description:
-          'Vapor-deposited W-profile beryllium diaphragms achieve ultra-fast transient recovery across 5 Hz – 52 kHz with less than 0.04% total harmonic distortion.',
+          'Màng loa beryllium biên dạng chữ W lắng đọng hơi vật lý đạt tốc độ đáp ứng siêu nhanh trên dải 5 Hz – 52 kHz với độ méo hài tổng dưới 0.04%.',
         spec: 'THD < 0.04% @ 1 kHz / 100 dB SPL',
         explodeAmount: 0.92,
         targetRotationY: -0.58,
@@ -162,11 +162,11 @@
       {
         index: '02',
         id: 'chamber',
-        partLabel: 'CNC GRADE-5 TITANIUM ACOUSTIC HOUSING',
-        title: 'Monoblock CNC Titanium Chambers',
+        partLabel: 'BUỒNG TIÊU ÂM TITANIUM GRADE-5 CNC NGUYÊN KHỐI',
+        title: 'Buồng Titanium Phay CNC Nguyên khối',
         description:
-          'Milled over four hours from a solid billet of Grade-5 Ti-6Al-4V alloy to eliminate parasitic cabinet resonance while maintaining effortless structural balance.',
-        spec: '5-AXIS MILLED TI-6AL-4V BILLET',
+          'Tiện phay hơn 4 giờ từ phôi hợp kim Ti-6Al-4V Grade-5 nguyên khối nhằm triệt tiêu hoàn toàn rung chấn ký sinh mà vẫn duy trì trọng lượng lý tưởng.',
+        spec: 'PHÔI TI-6AL-4V PHAY 5 TRỤC',
         explodeAmount: 0.65,
         targetRotationY: 0.45,
         targetRotationX: -0.12
@@ -174,11 +174,11 @@
       {
         index: '03',
         id: 'waveguide',
-        partLabel: 'ANODIZED WAVEGUIDE & OPEN ACOUSTIC GRILLE',
-        title: 'Open-Axis Spatial Waveguide',
+        partLabel: 'VÒNG DẪN ÂM ANODIZED & LƯỚI KHÔNG GIAN MỞ',
+        title: 'Ống dẫn Âm Không gian Đa trục',
         description:
-          'Our signature flared chamfer ring and micro-woven stainless acoustic grille decompress back-wave pressure for an expansive, holographic soundstage.',
-        spec: 'OPEN-AXIS LAMINAR AIRFLOW',
+          'Vòng vát mép mở rộng đặc trưng và lưới thép vi dệt giải phóng áp suất sóng ngược, mở ra không gian âm thanh 3D khoáng đạt, sống động.',
+        spec: 'LUỒNG KHÍ TẦNG MỞ ĐA TRỤC',
         explodeAmount: 0.82,
         targetRotationY: 0.78,
         targetRotationX: 0.08
@@ -186,11 +186,11 @@
       {
         index: '04',
         id: 'cushion',
-        partLabel: 'ASYMMETRIC LAMBSKIN MEMORY SEAL',
-        title: 'Hand-Lasted Italian Lambskin Seal',
+        partLabel: 'ĐỆM MEMORY FOAM BỌC DA CỪU BẤT ĐỐI XỨNG',
+        title: 'Đệm Kín Da Cừu Ý Khâu Thủ Công',
         description:
-          'Breathable full-grain lambskin wraps dual-density slow-rebound acoustic foam, magnetically seated for instant serviceability and zero-fatigue marathons.',
-        spec: 'MAGNETIC BAYONET MOUNT · 365G TOTAL',
+          'Lớp da cừu nguyên tấm thoáng khí ôm trọn mút tiêu âm hồi chậm mật độ kép, gắn khớp từ tính tiện lợi cho việc vệ sinh và đeo thoải mái dài lâu.',
+        spec: 'KHỚP NGÀM TỪ TÍNH · TỔNG TRỌNG LƯỢNG 365G',
         explodeAmount: 1.0,
         targetRotationY: -0.82,
         targetRotationX: -0.06

@@ -152,7 +152,7 @@
         purchasePriceEl.textContent = DATA.currency + unitPrice.toLocaleString('en-US');
       }
       if (addToCartBtnText) {
-        addToCartBtnText.textContent = `Add to Bag — ${DATA.currency}${total.toLocaleString('en-US')}`;
+        addToCartBtnText.textContent = `Thêm vào Túi — ${DATA.currency}${total.toLocaleString('en-US')}`;
       }
     }
 
@@ -180,7 +180,7 @@
 
         const statusBadge = btn.querySelector('.variant-card__status');
         if (statusBadge) {
-          statusBadge.textContent = isMatch ? 'Selected' : 'Select';
+          statusBadge.textContent = isMatch ? 'Đang chọn' : 'Chọn';
         }
       });
 
@@ -221,7 +221,7 @@
         if (explodeSlider) explodeSlider.value = Math.round(feat.explodeAmount * 100);
         if (explodeToggleBtn) {
           explodeToggleBtn.setAttribute('aria-pressed', feat.explodeAmount > 0.2 ? 'true' : 'false');
-          explodeToggleBtn.textContent = feat.explodeAmount > 0.2 ? 'Assemble' : 'Explode';
+          explodeToggleBtn.textContent = feat.explodeAmount > 0.2 ? 'Lắp ráp' : 'Phân rã';
         }
         if (threeApi) threeApi.focusTechFeature(feat);
       }
@@ -237,7 +237,7 @@
         if (explodeToggleBtn) {
           const isExp = val > 0.2;
           explodeToggleBtn.setAttribute('aria-pressed', isExp ? 'true' : 'false');
-          explodeToggleBtn.textContent = isExp ? 'Assemble' : 'Explode';
+          explodeToggleBtn.textContent = isExp ? 'Lắp ráp' : 'Phân rã';
         }
       });
     }
@@ -247,7 +247,7 @@
         const currentlyExpanded = explodeToggleBtn.getAttribute('aria-pressed') === 'true';
         const nextVal = currentlyExpanded ? 0 : 0.9;
         explodeToggleBtn.setAttribute('aria-pressed', currentlyExpanded ? 'false' : 'true');
-        explodeToggleBtn.textContent = currentlyExpanded ? 'Explode' : 'Assemble';
+        explodeToggleBtn.textContent = currentlyExpanded ? 'Phân rã' : 'Lắp ráp';
         if (explodeSlider) explodeSlider.value = Math.round(nextVal * 100);
         if (threeApi) threeApi.setTechExplode(nextVal);
       });
@@ -302,7 +302,7 @@
       addToCartBtn.addEventListener('click', function () {
         cartApi.addItem(activeVariant, activeOption, activeQuantity);
         addToCartBtn.classList.add('is-added');
-        if (addToCartBtnText) addToCartBtnText.textContent = 'Added to Atelier Bag ✓';
+        if (addToCartBtnText) addToCartBtnText.textContent = 'Đã thêm vào Túi Atelier ✓';
         setTimeout(function () {
           addToCartBtn.classList.remove('is-added');
           updatePricingDisplay();
@@ -361,13 +361,13 @@
         newsletterFeedback.classList.remove('is-error', 'is-success');
 
         if (!emailPattern.test(email)) {
-          newsletterFeedback.textContent = 'Please enter a valid editorial dispatch email address.';
+          newsletterFeedback.textContent = 'Vui lòng nhập một địa chỉ email hợp lệ.';
           newsletterFeedback.classList.add('is-error');
           newsletterInput.focus();
           return;
         }
 
-        newsletterFeedback.textContent = 'Welcome to the SONANCE Private Dispatch. Edition notes incoming.';
+        newsletterFeedback.textContent = 'Chào mừng bạn đến với Bản tin Kín SONANCE. Thông tin phát hành sắp được gửi đến bạn.';
         newsletterFeedback.classList.add('is-success');
         newsletterInput.value = '';
       });
