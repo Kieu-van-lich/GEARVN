@@ -9,7 +9,7 @@ Tài liệu này tổng hợp danh sách các nền tảng hosting miễn phí, 
 | **Frontend** | Next.js | **Vercel** | Hỗ trợ SSR/App Router tối ưu, băng thông lớn, miễn phí SSL, tự động deploy qua GitHub. | Tài khoản GitHub / Email |
 | **Backend chính** | C# (ASP.NET Core Web API) | **Render** | **512MB RAM**, 0.1 vCPU. Deploy qua Docker. Tự động ngủ (sleep) sau 15 phút không có truy cập. | Tài khoản GitHub / Email |
 | **Database** | Microsoft SQL Server | **Somee.com** | **30MB Data** + 30MB Log + 100MB Backup. Hỗ trợ kết nối từ xa (Remote Connection). | Chỉ cần Email (Không cần thẻ) |
-| **AI / ML Service** | Python (FastAPI + ML/DL) | **SnapDeploy (`snapdeploy.dev`)** *(thay Hugging Face Spaces)* | **512MB RAM**, 0.25 vCPU, 100 giờ chạy/tháng, tối đa 10 deploys/ngày. Deploy qua Docker, lắng nghe biến `PORT` động. Tự ngủ sau 15 phút không truy cập. | Tài khoản GitHub / Email (Không cần thẻ) |
+| **AI / ML Service** | Python (FastAPI + ML/DL) | **Render Free (Docker Service #2)** | **512MB RAM**, 0.1 vCPU. Deploy qua Docker, lắng nghe biến `PORT` động. Tự ngủ sau 15 phút không truy cập. | Tài khoản GitHub / Email (Không cần thẻ) |
 | **Xác thực (Auth)** | Google OAuth 2.0 + JWT | **Google Cloud Console** | Miễn phí không giới hạn lượt đăng nhập Google; Backend C# tự xác thực token và lưu User vào SQL Server. | Tài khoản Google (Gmail) |
 
 ---
@@ -25,7 +25,7 @@ Hệ thống được tách thành các dịch vụ độc lập (Microservices)
 2. **Giao tiếp nghiệp vụ:**
    * **Vercel (Next.js)** $\leftrightarrow$ **Render (C# Web API):** C# kiểm tra JWT Header, xử lý nghiệp vụ, quản lý phiên chat và đọc/ghi dữ liệu vào **SQL Server (Somee)**.
 3. **Xử lý AI / Machine Learning:**
-   * **Render (C# Web API)** $\leftrightarrow$ **Hugging Face Spaces (Python FastAPI):** Khi có yêu cầu liên quan đến AI/Chatbot, C# gửi dữ liệu đầu vào qua HTTP REST API sang Python. Python chạy mô hình Machine Learning dự đoán (Inference) và trả kết quả JSON về cho C#.
+   * **Render (C# Web API)** $\leftrightarrow$ **Render Free Service #2 / SnapDeploy (Python FastAPI):** Khi có yêu cầu liên quan đến AI/Chatbot, C# gửi dữ liệu đầu vào qua HTTP REST API sang Python (kèm `X-API-Key`). Python chạy mô hình TF-IDF (`scikit-learn`) và trả kết quả JSON về cho C#. Nếu container AI đang ngủ (`cold start`), C# tự fallback sang `MockAiAdvisorService` để không lỗi 500.
 
 ---
 
