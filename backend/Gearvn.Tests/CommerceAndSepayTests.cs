@@ -168,6 +168,116 @@ public class CommerceAndSepayTests
     }
 
     [Fact]
+    public async Task Voucher_K75CustomBuildQuantityChangeAndViVnFormatting_MatchesCheckoutCodAndSepay()
+    {
+        using var factory = await CreateSeededFactoryAsync();
+        using var client = factory.CreateClient();
+
+        // 1. K-75 custom build qty 1: 2.612.500 ₫ -> 10% = 261.250 ₫, total = 2.351.250 ₫
+        var qty1Resp = await client.PostAsJsonAsync("/api/vouchers/validate", new ValidateVoucherRequest
+        {
+            Code = "GEARVN10",
+            Subtotal = 2_612_500L
+        });
+        Assert.Equal(HttpStatusCode.OK, qty1Resp.StatusCode);
+        var qty1Dto = await qty1Resp.Content.ReadFromJsonAsync<VoucherValidationDto>(JsonOptions);
+        Assert.NotNull(qty1Dto);
+        Assert.True(qty1Dto.IsValid);
+        Assert.Equal(261_250L, qty1Dto.DiscountAmount);
+        Assert.Equal(2_351_250L, 2_612_500L - qty1Dto.DiscountAmount);
+        Assert.Contains("261.250 ₫", qty1Dto.Message);
+        Assert.DoesNotContain("261,250", qty1Dto.Message);
+
+        // 2. K-75 custom build qty 2: 5.225.000 ₫ -> 10% = 522.500 ₫, total = 4.702.500 ₫
+        var qty2Resp = await client.PostAsJsonAsync("/api/vouchers/validate", new ValidateVoucherRequest
+        {
+            Code = "GEARVN10",
+            Subtotal = 5_225_000L
+        });
+        var qty2Dto = await qty2Resp.Content.ReadFromJsonAsync<VoucherValidationDto>(JsonOptions);
+        Assert.NotNull(qty2Dto);
+        Assert.True(qty2Dto.IsValid);
+        Assert.Equal(522_500L, qty2Dto.DiscountAmount);
+        Assert.Equal(4_702_500L, 5_225_000L - qty2Dto.DiscountAmount);
+        Assert.Contains("522.500 ₫", qty2Dto.Message);
+
+        // 3. Below MinOrderValue (500.000 ₫) -> 0 ₫ and vi-VN formatted threshold message
+        var underMinResp = await client.PostAsJsonAsync("/api/vouchers/validate", new ValidateVoucherRequest
+        {
+            Code = "GEARVN10",
+            Subtotal = 450_000L
+        });
+        var underMinDto = await underMinResp.Content.ReadFromJsonAsync<VoucherValidationDto>(JsonOptions);
+        Assert.NotNull(underMinDto);
+        Assert.False(underMinDto.IsValid);
+        Assert.Equal(0L, underMinDto.DiscountAmount);
+        Assert.Contains("500.000 ₫", underMinDto.Message);
+        Assert.DoesNotContain("500,000", underMinDto.Message);
+
+        // 4. MaxDiscount cap respected on large cart (20.000.000 ₫ -> capped at 1.500.000 ₫)
+        var maxCapResp = await client.PostAsJsonAsync("/api/vouchers/validate", new ValidateVoucherRequest
+        {
+            Code = "GEARVN10",
+            Subtotal = 20_000_000L
+        });
+        var maxCapDto = await maxCapResp.Content.ReadFromJsonAsync<VoucherValidationDto>(JsonOptions);
+        Assert.NotNull(maxCapDto);
+        Assert.True(maxCapDto.IsValid);
+        Assert.Equal(1_500_000L, maxCapDto.DiscountAmount);
+        Assert.Contains("1.500.000 ₫", maxCapDto.Message);
+
+        // 5. Parity check: COD order total == SePay VietQR order & QR amount == 4.702.500 ₫ (qty 2)
+        Guid savedConfigId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var k75Product = await db.Products.FirstAsync(p => p.Slug == "gearvn-k75-pro");
+            var savedConfig = new SavedConfiguration
+            {
+                ShareCode = "GVNK75VOUCH2",
+                ProductId = k75Product.Id,
+                SelectedComponentsJson = """{"case":"case-ewhite","plate":"plate-fr4","switch":"sw-cream","keycap_alpha":"kc-a-graphite","keycap_mod":"kc-m-obsidian","keycap_accent":"kc-ac-vermilion"}""",
+                ComputedPrice = 2_612_500L
+            };
+            db.SavedConfigurations.Add(savedConfig);
+            await db.SaveChangesAsync();
+            savedConfigId = savedConfig.Id;
+        }
+
+        var codResp = await client.PostAsJsonAsync("/api/orders", new CreateOrderRequest
+        {
+            ShippingAddress = SampleAddress(),
+            GuestEmail = "voucher.cod@gearvn.vn",
+            PaymentMethod = "COD",
+            VoucherCode = "GEARVN10",
+            Items = [new CreateOrderItemRequest { SavedConfigId = savedConfigId, Quantity = 2 }]
+        });
+        Assert.Equal(HttpStatusCode.Created, codResp.StatusCode);
+        var codOrder = await codResp.Content.ReadFromJsonAsync<OrderDto>(JsonOptions);
+        Assert.NotNull(codOrder);
+        Assert.Equal(5_225_000L, codOrder.Subtotal);
+        Assert.Equal(522_500L, codOrder.DiscountAmount);
+        Assert.Equal(0L, codOrder.ShippingFee);
+        Assert.Equal(4_702_500L, codOrder.TotalAmount);
+
+        var sepayResp = await client.PostAsJsonAsync("/api/orders", new CreateOrderRequest
+        {
+            ShippingAddress = SampleAddress(),
+            GuestEmail = "voucher.sepay@gearvn.vn",
+            PaymentMethod = "SEPAY_VIETQR",
+            VoucherCode = "GEARVN10",
+            Items = [new CreateOrderItemRequest { SavedConfigId = savedConfigId, Quantity = 2 }]
+        });
+        Assert.Equal(HttpStatusCode.Created, sepayResp.StatusCode);
+        var sepayOrder = await sepayResp.Content.ReadFromJsonAsync<OrderDto>(JsonOptions);
+        Assert.NotNull(sepayOrder);
+        Assert.Equal(codOrder.TotalAmount, sepayOrder.TotalAmount);
+        Assert.NotNull(sepayOrder.SepayQr);
+        Assert.Equal(4_702_500L, sepayOrder.SepayQr.Amount);
+        Assert.Contains("amount=4702500", sepayOrder.SepayQr.QrImageUrl);
+    }
+
+    [Fact]
     public async Task Orders_CodAndSepayVietQrWithCustomBuild_DeductsStockClearsCartAndReturnsQr()
     {
         using var factory = await CreateSeededFactoryAsync();

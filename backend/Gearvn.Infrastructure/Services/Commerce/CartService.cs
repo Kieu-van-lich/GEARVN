@@ -344,6 +344,11 @@ public class CartService : ICartService
     private async Task<CartDto> MapToCartDtoAsync(Cart cart, CancellationToken ct)
     {
         var itemDtos = new List<CartItemDto>(cart.Items.Count);
+        var customSnapshotJsons = cart.Items
+            .Where(i => i.SavedConfigId.HasValue && i.SavedConfig is not null)
+            .Select(i => i.CustomSnapshotJson ?? i.SavedConfig!.SelectedComponentsJson)
+            .ToList();
+        var resolvedSnapshots = await CustomBuildSnapshotResolver.ResolveBatchAsync(_db, customSnapshotJsons, ct);
 
         foreach (var item in cart.Items.OrderBy(i => i.CreatedAt))
         {
@@ -358,6 +363,8 @@ public class CartService : ICartService
             {
                 var stock = await ResolveCustomBuildStockAsync(item.SavedConfig.SelectedComponentsJson, ct);
                 var unitPrice = item.SavedConfig.ComputedPrice;
+                var snapshotJson = item.CustomSnapshotJson ?? item.SavedConfig.SelectedComponentsJson;
+                resolvedSnapshots.TryGetValue(snapshotJson ?? string.Empty, out var resolvedBuild);
 
                 itemDtos.Add(new CartItemDto
                 {
@@ -369,7 +376,9 @@ public class CartService : ICartService
                     SavedConfigId = item.SavedConfigId,
                     ShareCode = item.SavedConfig.ShareCode,
                     SkuOrBuildCode = item.SavedConfig.ShareCode,
-                    CustomSnapshotJson = item.CustomSnapshotJson ?? item.SavedConfig.SelectedComponentsJson,
+                    CustomSnapshotJson = snapshotJson,
+                    EngravingText = resolvedBuild?.EngravingText,
+                    CustomComponents = resolvedBuild?.Components ?? [],
                     PreviewImageUrl = item.SavedConfig.PreviewImageUrl ?? productPrimaryUrl,
                     UnitPrice = unitPrice,
                     Quantity = item.Quantity,

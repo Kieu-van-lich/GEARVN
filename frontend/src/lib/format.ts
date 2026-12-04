@@ -3,6 +3,17 @@ export function formatVnd(amount: number): string {
   return `${safe.toLocaleString("vi-VN")} ₫`;
 }
 
+export function formatBookingDateVi(isoDate: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim());
+  if (!match) return isoDate;
+  return `${match[3]}/${match[2]}/${match[1]}`;
+}
+
+export function formatBookingDateTimeVi(isoDate: string, timeSlot: string): string {
+  const cleanTime = timeSlot.trim().slice(0, 5);
+  return `${cleanTime}, ${formatBookingDateVi(isoDate)}`;
+}
+
 export const SPEC_LABELS: Record<string, string> = {
   layout: "Layout",
   switchType: "Switch",

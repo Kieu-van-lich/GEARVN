@@ -13,6 +13,7 @@ import {
   Sparkles,
   Truck,
 } from "lucide-react";
+import { CustomBuildDetailsDisclosure } from "@/components/shared/CustomBuildDetailsDisclosure";
 import { ApiError, apiFetch } from "@/lib/api-client";
 import { formatVnd } from "@/lib/format";
 import type { OrderDto } from "@/lib/types";
@@ -332,32 +333,43 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
               Sản phẩm trong đơn ({order.items.length})
             </h2>
             <ul className="divide-y divide-white/10 rounded-xl border border-white/10 bg-[#0A0A0C]">
-              {order.items.map((item) => (
-                <li
-                  key={item.id}
-                  className="flex flex-wrap items-center justify-between gap-3 px-4 py-3.5"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono-tech inline-flex items-center gap-1 rounded bg-white/10 px-1.5 py-0.5 text-[10px]">
-                        {item.itemType === "CUSTOM_3D" && (
-                          <Sparkles className="h-2.5 w-2.5 text-[#D84A2E]" />
-                        )}
-                        {item.itemType}
-                      </span>
-                      <span className="font-mono-tech text-xs text-[#9E9A91]">
-                        {item.skuOrBuildCode}
-                      </span>
+              {order.items.map((item) => {
+                const isCustom = item.itemType === "CUSTOM_3D";
+                return (
+                  <li key={item.id} className="px-4 py-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono-tech inline-flex items-center gap-1 rounded bg-white/10 px-1.5 py-0.5 text-[10px]">
+                            {isCustom && (
+                              <Sparkles className="h-2.5 w-2.5 text-[#D84A2E]" />
+                            )}
+                            {isCustom ? "Custom 3D" : item.itemType}
+                          </span>
+                          <span className="font-mono-tech text-xs text-[#9E9A91]">
+                            {item.skuOrBuildCode}
+                          </span>
+                        </div>
+                        <p className="mt-1 font-heading text-sm font-semibold">
+                          {item.productNameSnapshot} × {item.quantity}
+                        </p>
+                      </div>
+                      <p className="font-mono-tech text-sm font-bold">
+                        {formatVnd(item.lineTotal)}
+                      </p>
                     </div>
-                    <p className="mt-1 font-heading text-sm font-semibold">
-                      {item.productNameSnapshot} × {item.quantity}
-                    </p>
-                  </div>
-                  <p className="font-mono-tech text-sm font-bold">
-                    {formatVnd(item.lineTotal)}
-                  </p>
-                </li>
-              ))}
+                    {isCustom && (
+                      <CustomBuildDetailsDisclosure
+                        buildCode={item.skuOrBuildCode}
+                        productSlug={item.productSlug}
+                        customComponents={item.customComponents}
+                        snapshotJson={item.configSnapshotJson}
+                        engravingText={item.engravingText}
+                      />
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </div>
         </div>

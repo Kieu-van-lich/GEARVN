@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CalendarClock,
   Check,
@@ -27,12 +27,20 @@ import {
   pickPreferredStation,
 } from "@/components/booking/offline-showrooms";
 import { ApiError, apiFetch } from "@/lib/api-client";
-import { getFallbackProductImage } from "@/lib/format";
+import {
+  cleanGroupLabel,
+  resolveReadableBuildComponents,
+} from "@/lib/custom-build-display";
+import {
+  formatBookingDateTimeVi,
+  getFallbackProductImage,
+} from "@/lib/format";
 import type {
   BookingDto,
   CancelBookingRequest,
   CreateBookingItemRequest,
   CreateBookingRequest,
+  CustomizerCatalogDto,
   PagedResult,
   ProductSummaryDto,
   RescheduleBookingRequest,
@@ -95,6 +103,7 @@ export function BookingClient() {
     return [OFFLINE_EXPERIENCE_PRODUCTS[0].slug];
   });
   const [savedBuild, setSavedBuild] = useState<SavedConfigurationDto | null>(null);
+  const [buildCatalog, setBuildCatalog] = useState<CustomizerCatalogDto | null>(null);
   const [buildLoadNote, setBuildLoadNote] = useState<string | null>(null);
 
   // Step 3: Date & Slots
@@ -109,20 +118,11 @@ export function BookingClient() {
   const [selectedTimeSlot, setSelectedTimeSlot] = useState<string>("14:00");
   const [suggestedSlots, setSuggestedSlots] = useState<string[]>([]);
 
-  // Step 4: Guest details & Ticket confirmation
+  // Step 4: Guest details & Ticket confirmation (keep setupNotes empty for customer's own request)
   const [guestName, setGuestName] = useState("");
   const [guestPhone, setGuestPhone] = useState("");
   const [guestEmail, setGuestEmail] = useState("");
-  const [setupNotes, setSetupNotes] = useState(() => {
-    if (buildParam) {
-      return `Chuẩn bị sẵn cấu hình Studio 3D mã ${buildParam}.`;
-    }
-    if (parsedCodes.length > 0) {
-      return `Nhờ kỹ thuật chuẩn bị cấu hình thử: ${parsedCodes.join(", ")}.`;
-    }
-    return "";
-  });
-  const notesInitializedRef = useRef(false);
+  const [setupNotes, setSetupNotes] = useState("");
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -233,11 +233,14 @@ export function BookingClient() {
           setSelectedSlugs((prev) =>
             prev.includes(cfg.productSlug) ? prev : [cfg.productSlug, ...prev].slice(0, 3),
           );
-          if (!notesInitializedRef.current) {
-            notesInitializedRef.current = true;
-            setSetupNotes(
-              `Chuẩn bị bản build ${cfg.shareCode} (${cfg.selectedComponentCodes.join(", ")}).`,
+          try {
+            const cat = await apiFetch<CustomizerCatalogDto>(
+              `/api/customizer/${encodeURIComponent(cfg.productSlug)}`,
+              { trackColdStart: false, skipAuth: true },
             );
+            if (active) setBuildCatalog(cat);
+          } catch {
+            // Offline catalog fallback handles mapping smoothly
           }
         } catch {
           if (active) {
@@ -246,6 +249,16 @@ export function BookingClient() {
             );
           }
         }
+      } else if (parsedCodes.length > 0 && productParam) {
+        try {
+          const cat = await apiFetch<CustomizerCatalogDto>(
+            `/api/customizer/${encodeURIComponent(productParam)}`,
+            { trackColdStart: false, skipAuth: true },
+          );
+          if (active) setBuildCatalog(cat);
+        } catch {
+          // Offline catalog fallback handles mapping smoothly
+        }
       }
     }
 
@@ -253,7 +266,28 @@ export function BookingClient() {
     return () => {
       active = false;
     };
-  }, [buildParam]);
+  }, [buildParam, parsedCodes.length, productParam]);
+
+  const readableBuildSummary = useMemo(() => {
+    if (!savedBuild && parsedCodes.length === 0) {
+      return { components: [], engravingText: null as string | null };
+    }
+    const bomComponents =
+      savedBuild?.pricing?.bomItems?.map((line) => ({
+        groupKey: line.groupKey,
+        groupLabel: line.groupLabel,
+        componentCode: line.componentCode,
+        componentName: line.componentName,
+        priceDelta: line.priceDelta,
+      })) ?? null;
+
+    return resolveReadableBuildComponents({
+      customComponents: bomComponents,
+      codes: savedBuild?.selectedComponentCodes ?? parsedCodes,
+      snapshotJson: savedBuild?.selectedComponentsJson ?? null,
+      catalog: buildCatalog,
+    });
+  }, [buildCatalog, parsedCodes, savedBuild]);
 
   // Ensure productParam always appears selectable even if filtered from catalog
   const selectableCatalog = useMemo(() => {
@@ -408,10 +442,41 @@ export function BookingClient() {
       setSubmitError(null);
       setSuggestedSlots([]);
 
+      let resolvedSavedConfig = savedBuild;
+      if (!resolvedSavedConfig && parsedCodes.length > 0) {
+        const targetBuildSlug =
+          productParam ||
+          selectedSlugs.find((s) =>
+            ["gearvn-k75-pro", "gearvn-k65-he", "gearvn-arc-01", "gearvn-m1-pro"].includes(s),
+          ) ||
+          "";
+        if (targetBuildSlug) {
+          try {
+            resolvedSavedConfig = await apiFetch<SavedConfigurationDto>(
+              "/api/customizer/configurations",
+              {
+                method: "POST",
+                trackColdStart: false,
+                body: JSON.stringify({
+                  productSlug: targetBuildSlug,
+                  selectedComponentCodes: parsedCodes,
+                  engravingText: null,
+                  previewImageUrl: null,
+                }),
+              },
+            );
+            setSavedBuild(resolvedSavedConfig);
+          } catch {
+            // Do not block booking if backend save config is unavailable
+          }
+        }
+      }
+
       const itemsPayload: CreateBookingItemRequest[] = selectedSlugs.map((slug, idx) => {
         const matchedCatalog = selectableCatalog.find((g) => g.slug === slug);
         const matchesSavedBuild =
-          savedBuild && savedBuild.productSlug.toLowerCase() === slug.toLowerCase();
+          resolvedSavedConfig &&
+          resolvedSavedConfig.productSlug.toLowerCase() === slug.toLowerCase();
         const isUrlPrimary =
           idx === 0 || (productParam && slug.toLowerCase() === productParam.toLowerCase());
 
@@ -422,8 +487,12 @@ export function BookingClient() {
               : null,
           productSlug: slug,
           variantId: isUrlPrimary && isValidUuid(variantParam) ? variantParam : null,
-          savedConfigId: matchesSavedBuild ? savedBuild.id : null,
-          shareCode: matchesSavedBuild ? savedBuild.shareCode : isUrlPrimary && buildParam ? buildParam : null,
+          savedConfigId: matchesSavedBuild ? resolvedSavedConfig!.id : null,
+          shareCode: matchesSavedBuild
+            ? resolvedSavedConfig!.shareCode
+            : isUrlPrimary && buildParam
+              ? buildParam
+              : null,
         };
       });
 
@@ -474,6 +543,7 @@ export function BookingClient() {
       guestEmail,
       guestName,
       guestPhone,
+      parsedCodes,
       productParam,
       savedBuild,
       selectableCatalog,
@@ -557,7 +627,7 @@ export function BookingClient() {
       setFoundBooking(updated);
       setManageFeedback({
         type: "success",
-        text: `Đã đổi lịch hẹn sang ${updated.bookingDate} · ${updated.timeSlot}.`,
+        text: `Đã đổi lịch hẹn sang ${formatBookingDateTimeVi(updated.bookingDate, updated.timeSlot)}.`,
       });
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) {
@@ -740,15 +810,17 @@ export function BookingClient() {
                       </p>
                     </div>
 
-                    <div className="flex flex-wrap gap-4">
-                      <div>
-                        <p className="font-mono-tech text-[11px] text-[#9E9A91]">Ngày hẹn</p>
-                        <p className="font-mono-tech font-semibold">{createdBooking.bookingDate}</p>
-                      </div>
-                      <div>
-                        <p className="font-mono-tech text-[11px] text-[#9E9A91]">Khung giờ</p>
-                        <p className="font-mono-tech font-semibold">{createdBooking.timeSlot}</p>
-                      </div>
+                    <div>
+                      <p className="font-mono-tech text-[11px] text-[#9E9A91]">Thời gian hẹn</p>
+                      <p
+                        data-testid="booking-confirmed-datetime"
+                        className="font-mono-tech font-semibold text-[#F4F1EB]"
+                      >
+                        {formatBookingDateTimeVi(
+                          createdBooking.bookingDate,
+                          createdBooking.timeSlot,
+                        )}
+                      </p>
                     </div>
 
                     <div>
@@ -968,13 +1040,14 @@ export function BookingClient() {
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            <Wrench className="h-4 w-4 text-[#C89B6E]" />
+                            <Wrench className="h-4 w-4 shrink-0 text-[#C89B6E]" />
                             <p className="font-heading text-sm font-semibold text-[#F4F1EB]">
-                              {savedBuild
-                                ? `Cấu hình 3D đã lưu (${savedBuild.shareCode}) — ${savedBuild.productName}`
+                              Cấu hình build sẽ chuẩn bị
+                              {savedBuild?.shareCode
+                                ? ` · ${savedBuild.shareCode}`
                                 : buildParam
-                                  ? `Cấu hình tham chiếu: ${buildParam}`
-                                  : "Linh kiện custom chuyển từ Xưởng 3D Studio"}
+                                  ? ` · ${buildParam}`
+                                  : ""}
                             </p>
                           </div>
                         </div>
@@ -983,16 +1056,36 @@ export function BookingClient() {
                           <p className="mt-1 text-xs text-[#9E9A91]">{buildLoadNote}</p>
                         )}
 
-                        <div className="mt-2.5 flex flex-wrap gap-1.5">
-                          {(savedBuild?.selectedComponentCodes ?? parsedCodes).map((code) => (
-                            <span
-                              key={code}
-                              className="font-mono-tech rounded-full border border-[#C89B6E]/40 bg-[#0A0A0C]/70 px-2.5 py-0.5 text-[11px] text-[#F4F1EB]"
-                            >
-                              {code}
+                        {readableBuildSummary.components.length > 0 ? (
+                          <ul className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            {readableBuildSummary.components.map((comp) => (
+                              <li
+                                key={`${comp.groupKey}-${comp.componentCode}`}
+                                className="rounded-xl border border-[#C89B6E]/25 bg-[#0A0A0C]/75 px-3 py-2 text-xs"
+                              >
+                                <span className="block text-[10px] text-[#9E9A91]">
+                                  {cleanGroupLabel(comp.groupLabel)}
+                                </span>
+                                <span className="font-medium leading-snug text-[#F4F1EB]">
+                                  {comp.componentName}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : (
+                          <p className="mt-2 text-xs text-[#9E9A91]">
+                            Kỹ thuật viên sẽ chuẩn bị sẵn cấu hình Studio 3D đính kèm lịch hẹn của bạn.
+                          </p>
+                        )}
+
+                        {(savedBuild?.engravingText || readableBuildSummary.engravingText) && (
+                          <p className="mt-2 text-xs text-[#C89B6E]">
+                            Khắc laser:{" "}
+                            <span className="font-mono-tech font-semibold text-[#F4F1EB]">
+                              &ldquo;{savedBuild?.engravingText || readableBuildSummary.engravingText}&rdquo;
                             </span>
-                          ))}
-                        </div>
+                          </p>
+                        )}
                       </div>
                     )}
 
@@ -1005,10 +1098,11 @@ export function BookingClient() {
                             key={item.slug}
                             type="button"
                             data-testid={`gear-option-${item.slug}`}
+                            aria-pressed={checked}
                             onClick={() => handleToggleGear(item.slug)}
-                            className={`flex items-center gap-3.5 rounded-2xl border p-3.5 text-left transition ${
+                            className={`flex items-start gap-3.5 rounded-2xl border p-3.5 text-left transition ${
                               checked
-                                ? "border-[#D84A2E] bg-[#D84A2E]/12"
+                                ? "border-[#D84A2E] bg-[#D84A2E]/15 ring-1 ring-[#D84A2E]/40"
                                 : "border-white/10 bg-[#0A0A0C]/70 hover:border-white/25"
                             }`}
                           >
@@ -1018,12 +1112,12 @@ export function BookingClient() {
                               className="h-14 w-14 shrink-0 rounded-xl object-cover"
                             />
                             <div className="min-w-0 flex-1">
-                              <div className="flex items-center justify-between gap-2">
-                                <p className="truncate font-heading text-sm font-semibold text-[#F4F1EB]">
+                              <div className="flex items-start justify-between gap-2">
+                                <p className="font-heading text-sm font-semibold leading-snug text-[#F4F1EB]">
                                   {item.name}
                                 </p>
                                 <span
-                                  className={`font-mono-tech shrink-0 rounded-full px-2 py-0.5 text-[10px] ${
+                                  className={`font-mono-tech shrink-0 rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
                                     checked
                                       ? "bg-[#D84A2E] text-[#F4F1EB]"
                                       : "bg-white/10 text-[#9E9A91]"
@@ -1032,7 +1126,7 @@ export function BookingClient() {
                                   {checked ? "Đã chọn" : "+ Thêm"}
                                 </span>
                               </div>
-                              <p className="mt-1 truncate text-xs text-[#9E9A91]">
+                              <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-[#9E9A91]">
                                 {item.shortSpec}
                               </p>
                             </div>
@@ -1369,7 +1463,7 @@ export function BookingClient() {
                         <div className="flex items-center justify-between">
                           <span className="text-[#9E9A91]">Thời gian</span>
                           <span className="font-mono-tech font-semibold text-[#F4F1EB]">
-                            {bookingDate} · {selectedTimeSlot}
+                            {formatBookingDateTimeVi(bookingDate, selectedTimeSlot)}
                           </span>
                         </div>
                         <div>
@@ -1387,6 +1481,22 @@ export function BookingClient() {
                             })}
                           </ul>
                         </div>
+                        {readableBuildSummary.components.length > 0 && (
+                          <div className="rounded-xl border border-[#C89B6E]/35 bg-[#C89B6E]/10 p-3">
+                            <p className="font-heading text-xs font-semibold text-[#F4F1EB]">
+                              Cấu hình build sẽ chuẩn bị
+                              {savedBuild?.shareCode ? ` (${savedBuild.shareCode})` : ""}
+                            </p>
+                            <ul className="mt-1.5 space-y-1 text-[11px]">
+                              {readableBuildSummary.components.map((comp) => (
+                                <li key={`${comp.groupKey}-${comp.componentCode}`} className="text-[#F4F1EB]/90">
+                                  <span className="text-[#9E9A91]">{cleanGroupLabel(comp.groupLabel)}: </span>
+                                  <span>{comp.componentName}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
                       </div>
                       <p className="text-[11px] leading-relaxed text-[#9E9A91]">
                         Miễn phí trải nghiệm 100%. Hỗ trợ đổi giờ hoặc hủy miễn phí trước giờ hẹn ít nhất 2 tiếng.
@@ -1502,7 +1612,7 @@ export function BookingClient() {
                     <p className="font-semibold text-[#F4F1EB]">{foundBooking.showroomName}</p>
                     <p className="text-[#9E9A91]">{foundBooking.stationName}</p>
                     <p className="font-mono-tech text-[#C89B6E]">
-                      {foundBooking.bookingDate} · {foundBooking.timeSlot}
+                      {formatBookingDateTimeVi(foundBooking.bookingDate, foundBooking.timeSlot)}
                     </p>
                   </div>
                 </div>

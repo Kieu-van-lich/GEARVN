@@ -8,8 +8,10 @@ import React, {
   useState,
   type ReactNode,
 } from "react";
-import { Canvas } from "@react-three/fiber";
+import { Canvas, useThree } from "@react-three/fiber";
 import { ContactShadows, OrbitControls } from "@react-three/drei";
+import type { OrbitControls as OrbitControlsImpl } from "three-stdlib";
+import * as THREE from "three";
 import { Arc01ProceduralModel } from "@/components/three/Arc01ProceduralModel";
 import { K65ProceduralModel } from "@/components/three/K65ProceduralModel";
 import { K75ProceduralModel } from "@/components/three/K75ProceduralModel";
@@ -55,6 +57,58 @@ class CanvasErrorBoundary extends Component<
   }
 }
 
+function ResponsiveHeroCamera({
+  modelType,
+  controlsRef,
+}: {
+  modelType: string;
+  controlsRef: React.RefObject<OrbitControlsImpl | null>;
+}) {
+  const { camera, size } = useThree();
+
+  useEffect(() => {
+    const aspect = size.width / Math.max(1, size.height);
+    let pos: [number, number, number];
+    let target: [number, number, number] = [0, 0, 0];
+    let fov = 36;
+
+    if (modelType === "HEADPHONE_ARC") {
+      // ARC-01 spans roughly y ∈ [-1.62, +1.73] (height ~3.35, width ~2.85).
+      // Compute distance dynamically from viewport aspect so headband & earcups never clip.
+      fov = 38;
+      const halfTan = Math.tan(THREE.MathUtils.degToRad(fov / 2));
+      const verticalZ = 4.55 / (2 * halfTan);
+      const horizontalZ = 3.85 / (2 * halfTan * Math.max(0.75, aspect));
+      const dist = Math.max(verticalZ, horizontalZ);
+      pos = [0.45, 0.22, dist];
+      target = [0, 0.04, 0];
+    } else if (modelType === "MOUSE_PRO") {
+      const scale = aspect < 1.25 ? Math.min(1.28, 1.25 / Math.max(0.75, aspect)) : 1;
+      pos = [0.22 * scale, 1.32 * scale, 3.25 * scale];
+      target = [0, 0.06, 0];
+    } else {
+      // KEYBOARD_75 / KEYBOARD_65 wide silhouette
+      const scale = aspect < 1.5 ? Math.min(1.42, 1.5 / Math.max(0.85, aspect)) : 1;
+      pos = [0.25 * scale, 1.48 * scale, 4.25 * scale];
+      target = [0, 0, 0];
+    }
+
+    camera.position.set(...pos);
+    if (camera instanceof THREE.PerspectiveCamera) {
+      camera.fov = fov;
+      camera.updateProjectionMatrix();
+    }
+    if (controlsRef.current) {
+      controlsRef.current.target.set(...target);
+      controlsRef.current.update();
+    } else {
+      camera.lookAt(...target);
+    }
+  }, [camera, controlsRef, modelType, size.height, size.width]);
+
+  return null;
+}
+
 export function HeroShowcase3D({
   modelType,
   activeVariant,
@@ -62,6 +116,7 @@ export function HeroShowcase3D({
   productName,
 }: HeroShowcase3DProps) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const [isVisible, setIsVisible] = useState(true);
   const [hasWebGL, setHasWebGL] = useState(true);
 
@@ -109,10 +164,10 @@ export function HeroShowcase3D({
 
   const cameraPos: [number, number, number] =
     modelType === "MOUSE_PRO"
-      ? [0.2, 1.32, 3.2]
+      ? [0.22, 1.32, 3.25]
       : modelType === "HEADPHONE_ARC"
-        ? [0.25, 0.35, 4.35]
-        : [0.25, 1.45, 4.15];
+        ? [0.45, 0.22, 6.6]
+        : [0.25, 1.48, 4.25];
 
   return (
     <div
@@ -134,9 +189,10 @@ export function HeroShowcase3D({
           <Canvas
             frameloop={isVisible ? "always" : "never"}
             dpr={[1, 2]}
-            camera={{ position: cameraPos, fov: 36 }}
+            camera={{ position: cameraPos, fov: modelType === "HEADPHONE_ARC" ? 38 : 36 }}
             gl={{ antialias: true, alpha: true, powerPreference: "high-performance" }}
           >
+            <ResponsiveHeroCamera modelType={modelType} controlsRef={controlsRef} />
             <StudioEnvironmentRig exposure={1.15} />
             <StudioThreePointLights accentHex={activeVariant.accentHex} />
 
@@ -190,6 +246,7 @@ export function HeroShowcase3D({
             />
 
             <OrbitControls
+              ref={controlsRef}
               enableZoom={false}
               enablePan={false}
               minPolarAngle={Math.PI / 5}
@@ -200,11 +257,11 @@ export function HeroShowcase3D({
       )}
 
       {/* Minimal Hint */}
-      <div className="pointer-events-none absolute bottom-3 left-3 right-3 flex items-center justify-between text-[11px]">
-        <span className="font-mono-tech rounded-full border border-white/15 bg-[#0A0A0C]/75 px-3 py-1 text-[#9E9A91] backdrop-blur-md">
+      <div className="pointer-events-none absolute bottom-3 left-3 right-3 flex items-center justify-between gap-2 text-[11px]">
+        <span className="font-mono-tech shrink-0 rounded-full border border-white/15 bg-[#0A0A0C]/75 px-3 py-1 text-[#9E9A91] backdrop-blur-md">
           Vuốt để xoay 360°
         </span>
-        <span className="font-mono-tech rounded-full border border-white/15 bg-[#0A0A0C]/75 px-3 py-1 text-[#F4F1EB] backdrop-blur-md">
+        <span className="font-mono-tech max-w-[48%] truncate rounded-full border border-white/15 bg-[#0A0A0C]/75 px-3 py-1 text-[#F4F1EB] backdrop-blur-md">
           {activeVariant.name}
         </span>
       </div>

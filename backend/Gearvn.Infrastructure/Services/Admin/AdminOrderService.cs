@@ -74,11 +74,12 @@ public class AdminOrderService : IAdminOrderService
         var totalItems = orders.Count;
         var totalPages = totalItems == 0 ? 0 : (int)Math.Ceiling(totalItems / (double)pageSize);
 
-        var items = orders
+        var pageOrders = orders
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
-            .Select(MapToAdminOrderDetail)
             .ToList();
+
+        var items = await MapToAdminOrderDetailsAsync(pageOrders, ct);
 
         return new PagedResult<AdminOrderDetailDto>
         {
@@ -100,7 +101,13 @@ public class AdminOrderService : IAdminOrderService
             .Include(o => o.PaymentTransactions)
             .FirstOrDefaultAsync(o => o.Id == orderId, ct);
 
-        return order is null ? null : MapToAdminOrderDetail(order);
+        if (order is null)
+        {
+            return null;
+        }
+
+        var mapped = await MapToAdminOrderDetailsAsync([order], ct);
+        return mapped[0];
     }
 
     public async Task<CommerceResult<AdminOrderDetailDto>> UpdateOrderStatusAsync(
@@ -276,7 +283,35 @@ public class AdminOrderService : IAdminOrderService
         }
     }
 
-    private static AdminOrderDetailDto MapToAdminOrderDetail(Order order)
+    private async Task<List<AdminOrderDetailDto>> MapToAdminOrderDetailsAsync(List<Order> orders, CancellationToken ct)
+    {
+        if (orders.Count == 0)
+        {
+            return [];
+        }
+
+        var allItems = orders.SelectMany(o => o.Items).ToList();
+        var productIds = allItems.Select(i => i.ProductId).Distinct().ToList();
+        var slugLookup = productIds.Count > 0
+            ? await _db.Products
+                .AsNoTracking()
+                .Where(p => productIds.Contains(p.Id))
+                .ToDictionaryAsync(p => p.Id, p => p.Slug, ct)
+            : new Dictionary<Guid, string>();
+
+        var customJsons = allItems
+            .Where(i => string.Equals(i.ItemType, "CUSTOM_3D", StringComparison.OrdinalIgnoreCase))
+            .Select(i => i.ConfigSnapshotJson)
+            .ToList();
+        var resolvedSnapshots = await CustomBuildSnapshotResolver.ResolveBatchAsync(_db, customJsons, ct);
+
+        return orders.Select(order => MapToAdminOrderDetail(order, slugLookup, resolvedSnapshots)).ToList();
+    }
+
+    private static AdminOrderDetailDto MapToAdminOrderDetail(
+        Order order,
+        IReadOnlyDictionary<Guid, string> slugLookup,
+        IReadOnlyDictionary<string, CustomBuildSnapshotResolver.ResolvedBuildSnapshot> resolvedSnapshots)
     {
         ShippingAddressDto address;
         try
@@ -308,18 +343,31 @@ public class AdminOrderService : IAdminOrderService
             PaidAt = order.PaidAt,
             Note = order.Note,
             CreatedAt = order.CreatedAt,
-            Items = order.Items.Select(i => new OrderItemDto
+            Items = order.Items.Select(i =>
             {
-                Id = i.Id,
-                ProductId = i.ProductId,
-                ItemType = i.ItemType,
-                ProductNameSnapshot = i.ProductNameSnapshot,
-                SkuOrBuildCode = i.SkuOrBuildCode,
-                ConfigSnapshotJson = i.ConfigSnapshotJson,
-                PreviewImageUrl = i.PreviewImageUrl,
-                UnitPriceSnapshot = i.UnitPriceSnapshot,
-                Quantity = i.Quantity,
-                LineTotal = i.UnitPriceSnapshot * i.Quantity
+                CustomBuildSnapshotResolver.ResolvedBuildSnapshot? resolved = null;
+                if (string.Equals(i.ItemType, "CUSTOM_3D", StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(i.ConfigSnapshotJson))
+                {
+                    resolvedSnapshots.TryGetValue(i.ConfigSnapshotJson, out resolved);
+                }
+
+                return new OrderItemDto
+                {
+                    Id = i.Id,
+                    ProductId = i.ProductId,
+                    ProductSlug = slugLookup.GetValueOrDefault(i.ProductId),
+                    ItemType = i.ItemType,
+                    ProductNameSnapshot = i.ProductNameSnapshot,
+                    SkuOrBuildCode = i.SkuOrBuildCode,
+                    ConfigSnapshotJson = i.ConfigSnapshotJson,
+                    EngravingText = resolved?.EngravingText,
+                    CustomComponents = resolved?.Components ?? [],
+                    PreviewImageUrl = i.PreviewImageUrl,
+                    UnitPriceSnapshot = i.UnitPriceSnapshot,
+                    Quantity = i.Quantity,
+                    LineTotal = i.UnitPriceSnapshot * i.Quantity
+                };
             }).ToList(),
             StatusHistories = order.StatusHistories
                 .OrderBy(h => h.CreatedAt)

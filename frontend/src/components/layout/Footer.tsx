@@ -51,6 +51,11 @@ export function Footer() {
                   Thanh toán &amp; Đơn hàng
                 </Link>
               </li>
+              <li>
+                <Link href="/policies" prefetch={false} className="hover:text-[#F4F1EB]">
+                  Chính sách &amp; Hỗ trợ
+                </Link>
+              </li>
             </ul>
           </div>
 
@@ -87,9 +92,23 @@ export function Footer() {
 
         <div className="mt-12 flex flex-col items-start justify-between gap-3 border-t border-white/10 pt-6 text-xs sm:flex-row sm:items-center">
           <p>© {new Date().getFullYear()} GEARVN Atelier. Chế tác thiết bị thi đấu &amp; kiểm âm.</p>
-          <p className="font-mono-tech text-[11px] uppercase tracking-[0.16em] text-[#9E9A91]/70">
-            Obsidian · Signal Vermilion · Alabaster
-          </p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[#9E9A91]">
+            <Link href="/policies#shipping" className="hover:text-[#F4F1EB]">
+              Vận chuyển
+            </Link>
+            <Link href="/policies#warranty" className="hover:text-[#F4F1EB]">
+              Bảo hành
+            </Link>
+            <Link href="/policies#returns" className="hover:text-[#F4F1EB]">
+              Đổi trả
+            </Link>
+            <Link href="/policies#privacy" className="hover:text-[#F4F1EB]">
+              Bảo mật
+            </Link>
+            <Link href="/policies#payment-support" className="text-[#EA5A3D] hover:underline">
+              Hỗ trợ thanh toán
+            </Link>
+          </div>
         </div>
       </div>
     </footer>

@@ -133,6 +133,14 @@ export interface PagedResult<T> {
   totalPages: number;
 }
 
+export interface CustomBuildComponentSummaryDto {
+  groupKey: string;
+  groupLabel: string;
+  componentCode: string;
+  componentName: string;
+  priceDelta: number;
+}
+
 export interface CartItemDto {
   id: string;
   productId: string;
@@ -145,6 +153,8 @@ export interface CartItemDto {
   savedConfigId?: string | null;
   shareCode?: string | null;
   customSnapshotJson?: string | null;
+  engravingText?: string | null;
+  customComponents?: CustomBuildComponentSummaryDto[];
   previewImageUrl?: string | null;
   unitPrice: number;
   quantity: number;
@@ -183,10 +193,13 @@ export interface ShippingAddressDto {
 export interface OrderItemDto {
   id: string;
   productId: string;
+  productSlug?: string | null;
   itemType: "STANDARD" | "CUSTOM_3D" | string;
   productNameSnapshot: string;
   skuOrBuildCode: string;
   configSnapshotJson?: string | null;
+  engravingText?: string | null;
+  customComponents?: CustomBuildComponentSummaryDto[];
   previewImageUrl?: string | null;
   unitPriceSnapshot: number;
   quantity: number;

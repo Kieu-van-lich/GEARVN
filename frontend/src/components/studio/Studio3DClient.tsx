@@ -104,6 +104,48 @@ const CURATED_AI_FALLBACKS: Record<
   },
 };
 
+const VARIANT_TO_STUDIO_CODES: Record<string, Record<string, string[]>> = {
+  "gearvn-k75-pro": {
+    "k75-obsidian": ["case-obsidian"],
+    "gvn-k75-obs": ["case-obsidian"],
+    "k75-ewhite": ["case-ewhite"],
+    "gvn-k75-ewh": ["case-ewhite"],
+    "k75-titanium": ["case-titanium"],
+    "gvn-k75-tit": ["case-titanium"],
+  },
+  "gearvn-k65-he": {
+    "k65-stealth": ["k65-case-stealth"],
+    "gvn-k65-stl": ["k65-case-stealth"],
+    "k65-frost": ["k65-case-frost"],
+    "gvn-k65-frs": ["k65-case-frost"],
+  },
+  "gearvn-m1-pro": {
+    "m1-carbon": ["ms-s-carbon", "ms-w-vermilion"],
+    "gvn-m1p-car": ["ms-s-carbon", "ms-w-vermilion"],
+    "m1-chalk": ["ms-s-chalk"],
+    "gvn-m1p-chk": ["ms-s-chalk"],
+    "m1-cobalt": ["ms-w-cobalt"],
+    "gvn-m1p-cob": ["ms-w-cobalt"],
+  },
+  "gearvn-arc-01": {
+    "obsidian-vermilion": ["hp-m-carbon", "hp-r-vermilion"],
+    "gvn-arc01-obs": ["hp-m-carbon", "hp-r-vermilion"],
+    "raw-titanium": ["hp-m-raw"],
+    "gvn-arc01-raw": ["hp-m-raw"],
+    "cobalt-nocturne": ["hp-m-carbon", "hp-r-cobalt"],
+    "gvn-arc01-cob": ["hp-m-carbon", "hp-r-cobalt"],
+    "sage-mineral": ["hp-m-sage"],
+    "gvn-arc01-sag": ["hp-m-sage"],
+  },
+};
+
+function resolveVariantPresetCodes(productSlug: string, variantParam: string | null): string[] {
+  if (!variantParam) return [];
+  const productMap = VARIANT_TO_STUDIO_CODES[productSlug.toLowerCase()];
+  if (!productMap) return [];
+  return productMap[variantParam.trim().toLowerCase()] ?? [];
+}
+
 interface Studio3DClientProps {
   slug: string;
 }
@@ -115,6 +157,7 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
 
   const buildParam = searchParams.get("build");
   const codesParam = searchParams.get("codes");
+  const variantParam = searchParams.get("variant");
 
   const [catalog, setCatalog] = useState<CustomizerCatalogDto | null>(() => findOfflineCatalog(slug));
   const [unsupportedSlug, setUnsupportedSlug] = useState<boolean>(() => findOfflineCatalog(slug) === null);
@@ -123,7 +166,11 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
 
   const [selectedCodes, setSelectedCodes] = useState<string[]>(() => {
     const initial = findOfflineCatalog(slug);
-    return initial ? getDefaultSelectedCodes(initial) : [];
+    if (!initial) return [];
+    const preset = resolveVariantPresetCodes(initial.productSlug, variantParam);
+    return preset.length > 0
+      ? mergeCodesWithDefaults(initial, preset)
+      : getDefaultSelectedCodes(initial);
   });
   const [engravingText, setEngravingText] = useState("");
   const [serverPricing, setServerPricing] = useState<CalculatePriceResponse | null>(null);
@@ -236,11 +283,19 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
         if (requested.length > 0) {
           initialCodes = mergeCodesWithDefaults(resolvedCatalog, requested);
         }
+      } else if (variantParam) {
+        const variantPreset = resolveVariantPresetCodes(
+          resolvedCatalog.productSlug,
+          variantParam,
+        );
+        if (variantPreset.length > 0) {
+          initialCodes = mergeCodesWithDefaults(resolvedCatalog, variantPreset);
+        }
       }
 
       if (!active) return;
       setSelectedCodes((prev) =>
-        dirtyAfterSaveRef.current && !buildParam && !codesParam
+        dirtyAfterSaveRef.current && !buildParam && !codesParam && !variantParam
           ? mergeCodesWithDefaults(resolvedCatalog, prev)
           : initialCodes,
       );
@@ -254,7 +309,7 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
     return () => {
       active = false;
     };
-  }, [slug, buildParam, codesParam]);
+  }, [slug, buildParam, codesParam, variantParam]);
 
   // Fast 0ms client-side pricing & compatibility check
   const localPricing = useMemo<CalculatePriceResponse>(() => {
@@ -677,7 +732,7 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
   const fallbackImageUrl = getFallbackProductImage(catalog.productSlug, null);
 
   return (
-    <div className="min-h-screen bg-[#0A0A0C] text-[#F4F1EB]">
+    <div className="min-h-screen bg-[#0A0A0C] pb-24 text-[#F4F1EB] lg:pb-8">
       <div className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-10 lg:py-8">
         {/* Top Studio Bar & Flagship Switcher */}
         <div className="mb-6 flex flex-col gap-4 border-b border-white/10 pb-5 lg:flex-row lg:items-end lg:justify-between">
@@ -685,6 +740,9 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
             <div className="mb-2 flex flex-wrap items-center gap-2">
               <span className="font-mono-tech rounded-full border border-[#D84A2E]/40 bg-[#D84A2E]/15 px-3 py-0.5 text-[10px] uppercase tracking-widest text-[#EA5A3D]">
                 GEARVN Xưởng Custom 3D
+              </span>
+              <span className="font-mono-tech rounded-full border border-white/15 bg-[#131317] px-3 py-0.5 text-[10px] text-[#C89B6E]">
+                Giá kit từ {formatVnd(catalog.basePrice)}
               </span>
               {isOfflineFallback && (
                 <span className="font-mono-tech rounded-full border border-[#C89B6E]/35 bg-[#C89B6E]/10 px-3 py-0.5 text-[10px] text-[#C89B6E]">
@@ -704,7 +762,7 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
               {catalog.productName}
             </h1>
             <p className="mt-1 text-sm text-[#9E9A91]">
-              Phối vật liệu PBR, tách lớp Exploded CAD, kiểm tra BOM & thử âm switch thời gian thực.
+              Giá kit nền {formatVnd(catalog.basePrice)} · Tổng giá build cộng theo linh kiện bạn chọn bên dưới.
             </p>
           </div>
 
@@ -969,7 +1027,10 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
             </div>
 
             {/* BOM & Summary Checkout Box */}
-            <div className="rounded-2xl border border-white/15 bg-[#131317] p-5">
+            <div
+              id="studio-bom-summary"
+              className="rounded-2xl border border-white/15 bg-[#131317] p-5"
+            >
               <div className="mb-3 flex items-center justify-between gap-2">
                 <h2 className="font-heading text-sm font-semibold text-[#F4F1EB]">
                   Bảng kê cấu hình (BOM)
@@ -1064,6 +1125,42 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
                 Đặt lịch trải nghiệm Build này tại Showroom
               </Link>
             </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Mobile Sticky Build Total Bar (390x844+) */}
+      <div
+        data-testid="studio-mobile-sticky-bar"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-white/15 bg-[#0A0A0C]/95 px-4 py-2.5 backdrop-blur-md lg:hidden"
+      >
+        <div className="mx-auto flex max-w-xl items-center justify-between gap-3">
+          <a href="#studio-bom-summary" className="min-w-0">
+            <p className="font-mono-tech text-[10px] uppercase tracking-wider text-[#9E9A91]">
+              Tổng build · Kit từ {formatVnd(catalog.basePrice)}
+            </p>
+            <p
+              data-testid="studio-mobile-total-price"
+              className="font-mono-tech text-base font-bold text-[#F4F1EB]"
+            >
+              {formatVnd(effectivePricing.totalPrice)}
+            </p>
+          </a>
+          <div className="flex shrink-0 items-center gap-2">
+            <a
+              href="#studio-bom-summary"
+              className="rounded-full border border-white/15 bg-[#131317] px-3 py-2 text-[11px] font-medium text-[#F4F1EB]"
+            >
+              Xem BOM
+            </a>
+            <button
+              type="button"
+              disabled={isAddingCart || !effectivePricing.isValid || !effectivePricing.isInStock}
+              onClick={() => void handleAddBuildToCart()}
+              className="rounded-full bg-[#D84A2E] px-4 py-2 text-xs font-semibold text-[#F4F1EB] transition hover:bg-[#EA5A3D] disabled:opacity-45"
+            >
+              {isAddingCart ? "Đang thêm..." : "Thêm giỏ"}
+            </button>
           </div>
         </div>
       </div>

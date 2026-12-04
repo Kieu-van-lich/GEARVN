@@ -13,6 +13,8 @@ public class CartItemDto
     public Guid? SavedConfigId { get; set; }
     public string? ShareCode { get; set; }
     public string? CustomSnapshotJson { get; set; }
+    public string? EngravingText { get; set; }
+    public List<CustomBuildComponentSummaryDto> CustomComponents { get; set; } = [];
     public string? PreviewImageUrl { get; set; }
     public long UnitPrice { get; set; }
     public int Quantity { get; set; }

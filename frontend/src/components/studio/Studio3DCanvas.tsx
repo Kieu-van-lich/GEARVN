@@ -92,7 +92,7 @@ function getCameraCoords(
         return { position: [-0.18, 1.25, 3.05], target: [0, 0.12, 0] };
       }
       if (isHeadphone) {
-        return { position: [0.85, 0.52, 4.35], target: [0, -0.05, 0] };
+        return { position: [0.95, 0.42, 5.85], target: [0, 0.02, 0] };
       }
       if (modelType === "KEYBOARD_65") {
         return { position: [0.28, 1.72, 3.85], target: [0, 0, 0] };
@@ -399,7 +399,16 @@ export function Studio3DCanvas({
           </span>
         </div>
 
-        <span className="font-mono-tech hidden text-[11px] text-[#9E9A91] sm:inline">
+        <span
+          data-testid="studio-gesture-hint-mobile"
+          className="font-mono-tech w-full text-[10px] leading-snug text-[#9E9A91] sm:hidden"
+        >
+          Kéo để xoay · Chụm 2 ngón để zoom · Chạm mô hình để thử âm
+        </span>
+        <span
+          data-testid="studio-gesture-hint-desktop"
+          className="font-mono-tech hidden text-[11px] text-[#9E9A91] sm:inline"
+        >
           Kéo để xoay · Cuộn để zoom · Click mô hình để thử âm
         </span>
       </div>

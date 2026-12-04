@@ -15,8 +15,9 @@ import {
   ArrowRight,
   Loader2,
 } from "lucide-react";
+import { CustomBuildDetailsDisclosure } from "@/components/shared/CustomBuildDetailsDisclosure";
 import { apiFetch } from "@/lib/api-client";
-import { formatVnd } from "@/lib/format";
+import { formatBookingDateTimeVi, formatVnd } from "@/lib/format";
 import type {
   BookingDto,
   CreateAddressRequest,
@@ -400,38 +401,73 @@ export function AccountClient() {
               orders.map((ord) => (
                 <div
                   key={ord.id}
-                  className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/10 bg-[#131317] p-5"
+                  className="space-y-3 rounded-2xl border border-white/10 bg-[#131317] p-5"
                 >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="font-mono-tech text-sm font-bold text-[#F4F1EB]">
-                        {ord.orderCode}
-                      </span>
-                      <span className="font-mono-tech rounded-full bg-white/10 px-2.5 py-0.5 text-[10px]">
-                        {ord.orderStatus}
-                      </span>
-                      <span className="font-mono-tech rounded-full bg-[#D84A2E]/20 px-2.5 py-0.5 text-[10px] text-[#E46045]">
-                        {ord.paymentStatus}
-                      </span>
+                  <div className="flex flex-wrap items-center justify-between gap-4">
+                    <div className="space-y-1">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono-tech text-sm font-bold text-[#F4F1EB]">
+                          {ord.orderCode}
+                        </span>
+                        <span className="font-mono-tech rounded-full bg-white/10 px-2.5 py-0.5 text-[10px]">
+                          {ord.orderStatus}
+                        </span>
+                        <span className="font-mono-tech rounded-full bg-[#D84A2E]/20 px-2.5 py-0.5 text-[10px] text-[#E46045]">
+                          {ord.paymentStatus}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#9E9A91]">
+                        {ord.items.length} sản phẩm ·{" "}
+                        {new Date(ord.createdAt).toLocaleDateString("vi-VN")}
+                      </p>
                     </div>
-                    <p className="text-xs text-[#9E9A91]">
-                      {ord.items.length} sản phẩm ·{" "}
-                      {new Date(ord.createdAt).toLocaleDateString("vi-VN")}
-                    </p>
+
+                    <div className="flex items-center gap-4">
+                      <span className="font-mono-tech text-base font-bold text-[#F4F1EB]">
+                        {formatVnd(ord.totalAmount)}
+                      </span>
+                      <Link
+                        href={`/orders/${ord.orderCode}`}
+                        className="inline-flex items-center gap-1 rounded-full border border-white/15 px-3.5 py-1.5 text-xs font-medium hover:border-[#D84A2E]"
+                      >
+                        <span>Chi tiết</span>
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </Link>
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-4">
-                    <span className="font-mono-tech text-base font-bold text-[#F4F1EB]">
-                      {formatVnd(ord.totalAmount)}
-                    </span>
-                    <Link
-                      href={`/orders/${ord.orderCode}`}
-                      className="inline-flex items-center gap-1 rounded-full border border-white/15 px-3.5 py-1.5 text-xs font-medium hover:border-[#D84A2E]"
-                    >
-                      <span>Chi tiết</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </Link>
-                  </div>
+                  {ord.items.length > 0 && (
+                    <ul className="divide-y divide-white/10 border-t border-white/10 pt-2">
+                      {ord.items.map((item) => {
+                        const isCustom = item.itemType === "CUSTOM_3D";
+                        return (
+                          <li key={item.id} className="py-2 text-xs">
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-medium text-[#F4F1EB]">
+                                {item.productNameSnapshot} × {item.quantity}{" "}
+                                <span className="font-mono-tech text-[#9E9A91]">
+                                  ({item.skuOrBuildCode})
+                                </span>
+                              </span>
+                              <span className="font-mono-tech text-[#F4F1EB]">
+                                {formatVnd(item.lineTotal)}
+                              </span>
+                            </div>
+                            {isCustom && (
+                              <CustomBuildDetailsDisclosure
+                                buildCode={item.skuOrBuildCode}
+                                productSlug={item.productSlug}
+                                customComponents={item.customComponents}
+                                snapshotJson={item.configSnapshotJson}
+                                engravingText={item.engravingText}
+                                compact
+                              />
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
                 </div>
               ))
             )}
@@ -469,16 +505,20 @@ export function AccountClient() {
                       <h3 className="mt-2 font-heading text-base font-semibold">
                         {b.productName}
                       </h3>
-                      <div className="mt-2 flex flex-wrap gap-1.5">
-                        {b.selectedComponentCodes.map((code) => (
-                          <span
-                            key={code}
-                            className="font-mono-tech rounded border border-white/10 bg-[#0A0A0C] px-2 py-0.5 text-[10px] text-[#9E9A91]"
-                          >
-                            {code}
-                          </span>
-                        ))}
-                      </div>
+                      <CustomBuildDetailsDisclosure
+                        buildCode={b.shareCode}
+                        productSlug={b.productSlug}
+                        customComponents={b.pricing?.bomItems?.map((line) => ({
+                          groupKey: line.groupKey,
+                          groupLabel: line.groupLabel,
+                          componentCode: line.componentCode,
+                          componentName: line.componentName,
+                          priceDelta: line.priceDelta,
+                        }))}
+                        snapshotJson={b.selectedComponentsJson}
+                        engravingText={b.engravingText}
+                        compact
+                      />
                     </div>
 
                     <div className="mt-4 flex gap-2 border-t border-white/10 pt-3">
@@ -545,7 +585,7 @@ export function AccountClient() {
                       {bk.showroomName} — {bk.stationName}
                     </p>
                     <p className="font-mono-tech text-xs text-[#9E9A91]">
-                      {bk.bookingDate} · {bk.timeSlot} · {bk.items.length} thiết bị
+                      {formatBookingDateTimeVi(bk.bookingDate, bk.timeSlot)} · {bk.items.length} thiết bị
                     </p>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">

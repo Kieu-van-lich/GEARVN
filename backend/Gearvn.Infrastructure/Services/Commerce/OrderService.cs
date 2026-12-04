@@ -154,7 +154,7 @@ public class OrderService : IOrderService
             }
         }
 
-        return CommerceResult<OrderDto>.Success(200, MapToOrderDto(order));
+        return CommerceResult<OrderDto>.Success(200, await MapToOrderDtoAsync(order, ct));
     }
 
     public async Task<OrderPaymentStatusDto?> GetPaymentStatusAsync(string orderCode, CancellationToken ct = default)
@@ -189,7 +189,7 @@ public class OrderService : IOrderService
             .OrderByDescending(o => o.CreatedAt)
             .ToListAsync(ct);
 
-        return orders.Select(MapToOrderDto).ToList();
+        return await MapToOrderDtosAsync(orders, ct);
     }
 
     private async Task<CommerceResult<OrderDto>> ExecuteCreateOrderInternalAsync(
@@ -521,7 +521,7 @@ public class OrderService : IOrderService
             await tx.CommitAsync(ct);
         }
 
-        return CommerceResult<OrderDto>.Success(201, MapToOrderDto(order));
+        return CommerceResult<OrderDto>.Success(201, await MapToOrderDtoAsync(order, ct));
     }
 
     private async Task<Cart?> LoadOwnedCartForCheckoutAsync(Guid? userId, string? sessionToken, CancellationToken ct)
@@ -565,7 +565,41 @@ public class OrderService : IOrderService
         return $"GVN{datePart}{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
     }
 
-    private OrderDto MapToOrderDto(Order order)
+    private async Task<OrderDto> MapToOrderDtoAsync(Order order, CancellationToken ct)
+    {
+        var list = await MapToOrderDtosAsync([order], ct);
+        return list[0];
+    }
+
+    private async Task<List<OrderDto>> MapToOrderDtosAsync(List<Order> orders, CancellationToken ct)
+    {
+        if (orders.Count == 0)
+        {
+            return [];
+        }
+
+        var allItems = orders.SelectMany(o => o.Items).ToList();
+        var productIds = allItems.Select(i => i.ProductId).Distinct().ToList();
+        var slugLookup = productIds.Count > 0
+            ? await _db.Products
+                .AsNoTracking()
+                .Where(p => productIds.Contains(p.Id))
+                .ToDictionaryAsync(p => p.Id, p => p.Slug, ct)
+            : new Dictionary<Guid, string>();
+
+        var customJsons = allItems
+            .Where(i => string.Equals(i.ItemType, "CUSTOM_3D", StringComparison.OrdinalIgnoreCase))
+            .Select(i => i.ConfigSnapshotJson)
+            .ToList();
+        var resolvedSnapshots = await CustomBuildSnapshotResolver.ResolveBatchAsync(_db, customJsons, ct);
+
+        return orders.Select(order => MapToOrderDto(order, slugLookup, resolvedSnapshots)).ToList();
+    }
+
+    private OrderDto MapToOrderDto(
+        Order order,
+        IReadOnlyDictionary<Guid, string> slugLookup,
+        IReadOnlyDictionary<string, CustomBuildSnapshotResolver.ResolvedBuildSnapshot> resolvedSnapshots)
     {
         ShippingAddressDto address;
         try
@@ -615,18 +649,31 @@ public class OrderService : IOrderService
             PaidAt = order.PaidAt,
             Note = order.Note,
             CreatedAt = order.CreatedAt,
-            Items = order.Items.Select(i => new OrderItemDto
+            Items = order.Items.Select(i =>
             {
-                Id = i.Id,
-                ProductId = i.ProductId,
-                ItemType = i.ItemType,
-                ProductNameSnapshot = i.ProductNameSnapshot,
-                SkuOrBuildCode = i.SkuOrBuildCode,
-                ConfigSnapshotJson = i.ConfigSnapshotJson,
-                PreviewImageUrl = i.PreviewImageUrl,
-                UnitPriceSnapshot = i.UnitPriceSnapshot,
-                Quantity = i.Quantity,
-                LineTotal = i.UnitPriceSnapshot * i.Quantity
+                CustomBuildSnapshotResolver.ResolvedBuildSnapshot? resolved = null;
+                if (string.Equals(i.ItemType, "CUSTOM_3D", StringComparison.OrdinalIgnoreCase) &&
+                    !string.IsNullOrWhiteSpace(i.ConfigSnapshotJson))
+                {
+                    resolvedSnapshots.TryGetValue(i.ConfigSnapshotJson, out resolved);
+                }
+
+                return new OrderItemDto
+                {
+                    Id = i.Id,
+                    ProductId = i.ProductId,
+                    ProductSlug = slugLookup.GetValueOrDefault(i.ProductId),
+                    ItemType = i.ItemType,
+                    ProductNameSnapshot = i.ProductNameSnapshot,
+                    SkuOrBuildCode = i.SkuOrBuildCode,
+                    ConfigSnapshotJson = i.ConfigSnapshotJson,
+                    EngravingText = resolved?.EngravingText,
+                    CustomComponents = resolved?.Components ?? [],
+                    PreviewImageUrl = i.PreviewImageUrl,
+                    UnitPriceSnapshot = i.UnitPriceSnapshot,
+                    Quantity = i.Quantity,
+                    LineTotal = i.UnitPriceSnapshot * i.Quantity
+                };
             }).ToList(),
             SepayQr = sepayQr
         };

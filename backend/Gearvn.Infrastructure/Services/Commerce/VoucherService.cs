@@ -1,3 +1,4 @@
+using System.Globalization;
 using Gearvn.Core.DTOs.Commerce;
 using Gearvn.Core.Entities;
 using Gearvn.Core.Interfaces;
@@ -8,12 +9,23 @@ namespace Gearvn.Infrastructure.Services.Commerce;
 
 public class VoucherService : IVoucherService
 {
+    private static readonly NumberFormatInfo ViVndNumberFormat = CreateViVndNumberFormat();
+
     private readonly AppDbContext _db;
 
     public VoucherService(AppDbContext db)
     {
         _db = db;
     }
+
+    private static NumberFormatInfo CreateViVndNumberFormat()
+    {
+        var nfi = (NumberFormatInfo)CultureInfo.GetCultureInfo("vi-VN").NumberFormat.Clone();
+        nfi.NumberGroupSeparator = ".";
+        return nfi;
+    }
+
+    public static string FormatVnd(long amount) => $"{amount.ToString("N0", ViVndNumberFormat)} ₫";
 
     public async Task<VoucherValidationDto> ValidateAsync(ValidateVoucherRequest request, CancellationToken ct = default)
     {
@@ -70,7 +82,7 @@ public class VoucherService : IVoucherService
 
         if (subtotal < voucher.MinOrderValue)
         {
-            return Invalid(voucher, $"Đơn hàng cần tối thiểu {voucher.MinOrderValue:N0}₫ để áp dụng mã {voucher.Code}.");
+            return Invalid(voucher, $"Đơn hàng cần tối thiểu {FormatVnd(voucher.MinOrderValue)} để áp dụng mã {voucher.Code}.");
         }
 
         long discountAmount = voucher.DiscountType.ToUpperInvariant() switch
@@ -87,7 +99,7 @@ public class VoucherService : IVoucherService
             IsValid = true,
             Code = voucher.Code,
             DiscountAmount = discountAmount,
-            Message = $"Áp dụng mã {voucher.Code} thành công, giảm {discountAmount:N0}₫.",
+            Message = $"Áp dụng mã {voucher.Code} thành công, giảm {FormatVnd(discountAmount)}.",
             DiscountType = voucher.DiscountType,
             MinOrderValue = voucher.MinOrderValue,
             MaxDiscount = voucher.MaxDiscount

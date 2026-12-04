@@ -16,6 +16,7 @@ import { apiFetch } from "@/lib/api-client";
 import { formatVnd } from "@/lib/format";
 import type { PagedResult, ProductSummaryDto } from "@/lib/types";
 import type { ShowcaseVariantOption } from "@/components/home/HeroShowcase3D";
+import { AiGearAdvisorModal } from "@/components/products/AiGearAdvisorModal";
 
 const HeroShowcase3D = dynamic(
   () =>
@@ -172,6 +173,7 @@ export function HomeLanding() {
   const [liveProducts, setLiveProducts] = useState<Record<string, ProductSummaryDto>>({});
   const [activeSlug, setActiveSlug] = useState<string>("gearvn-k75-pro");
   const [variantCode, setVariantCode] = useState<string>("k75-obsidian");
+  const [isAiModalOpen, setIsAiModalOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -315,7 +317,7 @@ export function HomeLanding() {
               <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/10 bg-[#131317]/90 px-4 py-3">
                 <div>
                   <p className="text-[11px] uppercase tracking-wider text-[#9E9A91]">
-                    {displayName}
+                    {displayName} · <span className="text-[#C89B6E]">Giá kit từ</span>
                   </p>
                   <p className="font-mono-tech text-xl font-bold text-[#F4F1EB] sm:text-2xl">
                     {formatVnd(displayPrice)}
@@ -351,20 +353,20 @@ export function HomeLanding() {
               {/* Single Primary CTA + Secondary Booking CTA */}
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <Link
-                  href={`/studio-3d/${currentSpec.slug}`}
+                  href={`/studio-3d/${currentSpec.slug}?variant=${encodeURIComponent(activeVariant.code)}`}
                   prefetch={false}
-                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-full bg-[#D84A2E] px-6 py-3 text-sm font-semibold text-[#F4F1EB] shadow-lg shadow-[#D84A2E]/20 transition-all hover:bg-[#EA5A3D] sm:flex-initial"
+                  className="inline-flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#D84A2E] px-5 py-3 text-sm font-semibold text-[#F4F1EB] shadow-lg shadow-[#D84A2E]/20 transition-all hover:bg-[#EA5A3D] sm:flex-initial sm:px-6"
                 >
-                  <Sliders className="h-4 w-4" />
+                  <Sliders className="h-4 w-4 shrink-0" />
                   <span>Tùy chỉnh {currentSpec.shortLabel}</span>
                 </Link>
 
                 <Link
                   href={`/booking?product=${currentSpec.slug}`}
                   prefetch={false}
-                  className="inline-flex flex-1 items-center justify-center gap-2 rounded-full border border-white/20 bg-[#131317] px-5 py-3 text-sm font-medium text-[#F4F1EB] transition-colors hover:border-[#D84A2E]/60 sm:flex-initial"
+                  className="inline-flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-white/20 bg-[#131317] px-5 py-3 text-sm font-medium text-[#F4F1EB] transition-colors hover:border-[#D84A2E]/60 sm:flex-initial"
                 >
-                  <CalendarClock className="h-4 w-4 text-[#9E9A91]" />
+                  <CalendarClock className="h-4 w-4 shrink-0 text-[#9E9A91]" />
                   <span>Đặt lịch thử</span>
                 </Link>
               </div>
@@ -441,6 +443,9 @@ export function HomeLanding() {
                     </p>
 
                     <div className="mt-auto pt-5">
+                      <p className="font-mono-tech text-[10px] uppercase tracking-wider text-[#C89B6E]">
+                        Giá kit từ
+                      </p>
                       <p className="font-mono-tech mb-3 text-lg font-bold text-[#F4F1EB]">
                         {formatVnd(cardPrice)}
                       </p>
@@ -542,13 +547,15 @@ export function HomeLanding() {
                   <span>Khám phá Studio 3D</span>
                   <ArrowRight className="h-4 w-4" />
                 </Link>
-                <Link
-                  href="/products"
-                  prefetch={false}
-                  className="inline-flex items-center gap-2 rounded-full border border-[#121215]/25 px-5 py-3 text-sm font-semibold text-[#121215] hover:border-[#121215]"
+                <button
+                  type="button"
+                  data-testid="home-open-ai-advisor"
+                  onClick={() => setIsAiModalOpen(true)}
+                  className="inline-flex items-center gap-2 rounded-full border border-[#121215]/25 px-5 py-3 text-sm font-semibold text-[#121215] transition-colors hover:border-[#121215] hover:bg-[#121215]/5"
                 >
+                  <Cpu className="h-4 w-4 text-[#D84A2E]" />
                   <span>Tìm gear bằng AI</span>
-                </Link>
+                </button>
               </div>
             </div>
 
@@ -580,6 +587,11 @@ export function HomeLanding() {
           </div>
         </div>
       </section>
+
+      <AiGearAdvisorModal
+        isOpen={isAiModalOpen}
+        onClose={() => setIsAiModalOpen(false)}
+      />
     </div>
   );
 }

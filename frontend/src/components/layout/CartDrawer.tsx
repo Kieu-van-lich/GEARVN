@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { X, Minus, Plus, Trash2, ShoppingBag, Sparkles, ArrowRight } from "lucide-react";
+import { CustomBuildDetailsDisclosure } from "@/components/shared/CustomBuildDetailsDisclosure";
 import { useCartStore } from "@/stores/cart-store";
 import { formatVnd } from "@/lib/format";
 
@@ -120,7 +121,12 @@ export function CartDrawer() {
                           </span>
                         </div>
                         <Link
-                          href={`/products/${item.productSlug}`}
+                          href={
+                            isCustom
+                              ? `/studio-3d/${item.productSlug}?build=${encodeURIComponent(item.skuOrBuildCode)}`
+                              : `/products/${item.productSlug}`
+                          }
+                          prefetch={false}
                           onClick={closeDrawer}
                           className="block truncate font-heading text-sm font-semibold text-[#F4F1EB] hover:text-[#D84A2E]"
                         >
@@ -128,6 +134,17 @@ export function CartDrawer() {
                         </Link>
                         {item.variantName && (
                           <p className="text-xs text-[#9E9A91]">{item.variantName}</p>
+                        )}
+                        {isCustom && (
+                          <CustomBuildDetailsDisclosure
+                            buildCode={item.skuOrBuildCode}
+                            productSlug={item.productSlug}
+                            customComponents={item.customComponents}
+                            snapshotJson={item.customSnapshotJson}
+                            engravingText={item.engravingText}
+                            onNavigateStudio={closeDrawer}
+                            compact
+                          />
                         )}
                       </div>
 

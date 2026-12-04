@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   CheckCircle2,
@@ -13,7 +13,10 @@ import {
   ShoppingBag,
   ArrowRight,
   Clock,
+  ShieldCheck,
+  X,
 } from "lucide-react";
+import { CustomBuildDetailsDisclosure } from "@/components/shared/CustomBuildDetailsDisclosure";
 import { apiFetch, getOrCreateCartSessionId } from "@/lib/api-client";
 import { formatVnd } from "@/lib/format";
 import type {
@@ -23,6 +26,11 @@ import type {
   ShippingAddressDto,
   VoucherValidationDto,
 } from "@/lib/types";
+import {
+  getDistrictSuggestions,
+  getWardSuggestions,
+  VN_PROVINCES,
+} from "@/lib/vn-addresses";
 import { useAuthStore } from "@/stores/auth-store";
 import { useCartStore } from "@/stores/cart-store";
 
@@ -35,6 +43,20 @@ const INITIAL_ADDRESS: ShippingAddressDto = {
   streetDetail: "",
 };
 
+type CheckoutFieldKey =
+  | "guestEmail"
+  | "receiverName"
+  | "phone"
+  | "provinceCity"
+  | "district"
+  | "ward"
+  | "streetDetail";
+
+type CheckoutFieldErrors = Partial<Record<CheckoutFieldKey, string>>;
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const PHONE_PATTERN = /^(0|\+?84)[0-9\s.-]{8,13}$/;
+
 export function CheckoutClient() {
   const user = useAuthStore((s) => s.user);
   const openAuthModal = useAuthStore((s) => s.openAuthModal);
@@ -46,10 +68,15 @@ export function CheckoutClient() {
   const [guestEmail, setGuestEmail] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<"COD" | "SEPAY_VIETQR">("SEPAY_VIETQR");
   const [note, setNote] = useState("");
+  const [fieldErrors, setFieldErrors] = useState<CheckoutFieldErrors>({});
 
   const [voucherCodeInput, setVoucherCodeInput] = useState("");
+  const [activeVoucherCode, setActiveVoucherCode] = useState<string | null>(null);
   const [appliedVoucher, setAppliedVoucher] = useState<VoucherValidationDto | null>(null);
   const [isValidatingVoucher, setIsValidatingVoucher] = useState(false);
+
+  const voucherReqSeqRef = useRef(0);
+  const voucherAbortRef = useRef<AbortController | null>(null);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -72,6 +99,89 @@ export function CheckoutClient() {
       });
     }
   }, [user, selectedAddressId]);
+
+  const items = cart?.items ?? [];
+  const subtotal = cart?.subtotal ?? 0;
+
+  const districtSuggestions = useMemo(
+    () => getDistrictSuggestions(address.provinceCity),
+    [address.provinceCity],
+  );
+  const wardSuggestions = useMemo(
+    () => getWardSuggestions(address.provinceCity, address.district),
+    [address.provinceCity, address.district],
+  );
+
+  // Centralized voucher validation with sequence guard + AbortController
+  const validateVoucherAgainstSubtotal = useCallback(
+    async (code: string, targetSubtotal: number) => {
+      const normalized = code.trim().toUpperCase();
+      voucherAbortRef.current?.abort();
+
+      if (!normalized || targetSubtotal <= 0) {
+        voucherReqSeqRef.current += 1;
+        setIsValidatingVoucher(false);
+        setAppliedVoucher(null);
+        if (targetSubtotal <= 0) {
+          setActiveVoucherCode(null);
+        }
+        return;
+      }
+
+      const seq = ++voucherReqSeqRef.current;
+      const controller = new AbortController();
+      voucherAbortRef.current = controller;
+      setIsValidatingVoucher(true);
+
+      try {
+        const res = await apiFetch<VoucherValidationDto>("/api/vouchers/validate", {
+          method: "POST",
+          skipAuth: true,
+          trackColdStart: false,
+          signal: controller.signal,
+          body: JSON.stringify({ code: normalized, subtotal: targetSubtotal }),
+        });
+
+        if (seq !== voucherReqSeqRef.current) return;
+        setAppliedVoucher(res);
+      } catch (err) {
+        if (controller.signal.aborted || seq !== voucherReqSeqRef.current) return;
+        setAppliedVoucher({
+          isValid: false,
+          code: normalized,
+          discountAmount: 0,
+          message: err instanceof Error ? err.message : "Không thể kiểm tra mã giảm giá.",
+        });
+      } finally {
+        if (seq === voucherReqSeqRef.current) {
+          setIsValidatingVoucher(false);
+        }
+      }
+    },
+    [],
+  );
+
+  // Auto re-validate active voucher whenever subtotal changes (CartDrawer +/-/remove)
+  useEffect(() => {
+    if (!activeVoucherCode) return;
+    if (subtotal <= 0) {
+      voucherAbortRef.current?.abort();
+      voucherReqSeqRef.current += 1;
+      setActiveVoucherCode(null);
+      setAppliedVoucher(null);
+      setIsValidatingVoucher(false);
+      return;
+    }
+
+    void validateVoucherAgainstSubtotal(activeVoucherCode, subtotal);
+  }, [activeVoucherCode, subtotal, validateVoucherAgainstSubtotal]);
+
+  // Cleanup pending voucher request on unmount
+  useEffect(() => {
+    return () => {
+      voucherAbortRef.current?.abort();
+    };
+  }, []);
 
   // SePay VietQR 3-second polling until PAID
   useEffect(() => {
@@ -103,8 +213,6 @@ export function CheckoutClient() {
     return () => clearInterval(interval);
   }, [createdOrder, livePaymentStatus?.paymentStatus]);
 
-  const items = cart?.items ?? [];
-  const subtotal = cart?.subtotal ?? 0;
   const discountAmount = appliedVoucher?.isValid ? appliedVoucher.discountAmount : 0;
   const shippingFee = subtotal >= 1_000_000 || subtotal === 0 ? 0 : 30_000;
   const estimatedTotal = Math.max(0, subtotal - discountAmount + shippingFee);
@@ -121,41 +229,136 @@ export function CheckoutClient() {
         ward: found.ward,
         streetDetail: found.streetDetail,
       });
+      setFieldErrors((prev) => ({
+        ...prev,
+        receiverName: undefined,
+        phone: undefined,
+        provinceCity: undefined,
+        district: undefined,
+        ward: undefined,
+        streetDetail: undefined,
+      }));
     }
   };
 
   const handleApplyVoucher = async (codeToTest?: string) => {
-    const code = (codeToTest ?? voucherCodeInput).trim();
-    if (!code) return;
-    setVoucherCodeInput(code);
-    setIsValidatingVoucher(true);
-    try {
-      const res = await apiFetch<VoucherValidationDto>("/api/vouchers/validate", {
-        method: "POST",
-        skipAuth: true,
-        body: JSON.stringify({ code, subtotal }),
-      });
-      setAppliedVoucher(res);
-    } catch (err) {
-      setAppliedVoucher({
-        isValid: false,
-        code,
-        discountAmount: 0,
-        message: err instanceof Error ? err.message : "Không thể kiểm tra mã giảm giá.",
-      });
-    } finally {
-      setIsValidatingVoucher(false);
+    const normalized = (codeToTest ?? voucherCodeInput).trim().toUpperCase();
+    if (!normalized) return;
+    setVoucherCodeInput(normalized);
+    if (activeVoucherCode === normalized) {
+      await validateVoucherAgainstSubtotal(normalized, subtotal);
+    } else {
+      setActiveVoucherCode(normalized);
+    }
+  };
+
+  const handleClearVoucher = () => {
+    voucherAbortRef.current?.abort();
+    voucherReqSeqRef.current += 1;
+    setActiveVoucherCode(null);
+    setAppliedVoucher(null);
+    setVoucherCodeInput("");
+    setIsValidatingVoucher(false);
+  };
+
+  const validateSingleField = (field: CheckoutFieldKey, value: string): string | undefined => {
+    const trimmed = value.trim();
+    switch (field) {
+      case "guestEmail":
+        if (user) return undefined;
+        if (!trimmed) return "Vui lòng nhập email để nhận thông báo đơn hàng.";
+        if (!EMAIL_PATTERN.test(trimmed)) return "Định dạng email chưa hợp lệ.";
+        return undefined;
+      case "receiverName":
+        if (!trimmed) return "Vui lòng nhập họ tên người nhận.";
+        return undefined;
+      case "phone":
+        if (!trimmed) return "Vui lòng nhập số điện thoại liên hệ.";
+        if (!PHONE_PATTERN.test(trimmed)) return "Số điện thoại Việt Nam chưa đúng định dạng (VD: 0901234567).";
+        return undefined;
+      case "provinceCity":
+        if (!trimmed) return "Vui lòng nhập hoặc chọn Tỉnh / Thành phố.";
+        return undefined;
+      case "district":
+        if (!trimmed) return "Vui lòng nhập hoặc chọn Quận / Huyện.";
+        return undefined;
+      case "ward":
+        if (!trimmed) return "Vui lòng nhập hoặc chọn Phường / Xã.";
+        return undefined;
+      case "streetDetail":
+        if (!trimmed) return "Vui lòng nhập số nhà, tên đường cụ thể.";
+        return undefined;
+    }
+  };
+
+  const validateAllFields = (): CheckoutFieldErrors => {
+    const next: CheckoutFieldErrors = {};
+    const pairs: Array<[CheckoutFieldKey, string]> = [
+      ["guestEmail", guestEmail],
+      ["receiverName", address.receiverName],
+      ["phone", address.phone],
+      ["provinceCity", address.provinceCity],
+      ["district", address.district],
+      ["ward", address.ward],
+      ["streetDetail", address.streetDetail],
+    ];
+    for (const [k, v] of pairs) {
+      const err = validateSingleField(k, v);
+      if (err) next[k] = err;
+    }
+    return next;
+  };
+
+  const handleFieldBlur = (field: CheckoutFieldKey, value: string) => {
+    const err = validateSingleField(field, value);
+    setFieldErrors((prev) => ({ ...prev, [field]: err }));
+  };
+
+  const updateAddressField = (field: keyof ShippingAddressDto, value: string) => {
+    setAddress((prev) => ({ ...prev, [field]: value }));
+    if (fieldErrors[field]) {
+      setFieldErrors((prev) => ({
+        ...prev,
+        [field]: validateSingleField(field, value),
+      }));
     }
   };
 
   const handlePlaceOrder = async (e: FormEvent) => {
     e.preventDefault();
-    setIsSubmitting(true);
     setSubmitError(null);
+
+    const errors = validateAllFields();
+    setFieldErrors(errors);
+    const firstErrorKey = Object.keys(errors)[0] as CheckoutFieldKey | undefined;
+    if (firstErrorKey) {
+      const idMap: Record<CheckoutFieldKey, string> = {
+        guestEmail: "checkout-guest-email",
+        receiverName: "checkout-receiver-name",
+        phone: "checkout-phone",
+        provinceCity: "checkout-province",
+        district: "checkout-district",
+        ward: "checkout-ward",
+        streetDetail: "checkout-street",
+      };
+      const el = document.getElementById(idMap[firstErrorKey]);
+      el?.focus();
+      setSubmitError("Vui lòng kiểm tra và điền đầy đủ các trường thông tin giao hàng bắt buộc.");
+      return;
+    }
+
+    setIsSubmitting(true);
 
     try {
       const payload: CreateOrderRequest = {
-        shippingAddress: address,
+        shippingAddress: {
+          receiverName: address.receiverName.trim(),
+          phone: address.phone.trim(),
+          provinceCity: address.provinceCity.trim(),
+          district: address.district.trim(),
+          ward: address.ward.trim(),
+          streetDetail: address.streetDetail.trim(),
+        },
         guestEmail: user ? null : guestEmail.trim(),
         paymentMethod,
         voucherCode: appliedVoucher?.isValid ? appliedVoucher.code : null,
@@ -288,6 +491,16 @@ export function CheckoutClient() {
                   <Clock className="h-3.5 w-3.5" />
                   <span>Hệ thống sẽ tự động xác nhận ngay khi nhận đủ số tiền.</span>
                 </p>
+                <p className="text-xs text-[#9E9A91]">
+                  Gặp sự cố khi chuyển khoản?{" "}
+                  <Link
+                    href="/policies#payment-support"
+                    className="text-[#EA5A3D] underline-offset-4 hover:underline"
+                  >
+                    Xem hướng dẫn hỗ trợ thanh toán
+                  </Link>
+                  .
+                </p>
               </div>
             </div>
           ) : (
@@ -307,6 +520,30 @@ export function CheckoutClient() {
               </div>
             </div>
           )}
+
+          {/* Order Total Breakdown */}
+          <div className="mt-5 rounded-xl border border-white/10 bg-[#0A0A0C] p-4 text-xs">
+            <div className="flex justify-between text-[#9E9A91]">
+              <span>Tạm tính</span>
+              <span className="font-mono-tech text-[#F4F1EB]">{formatVnd(createdOrder.subtotal)}</span>
+            </div>
+            {createdOrder.discountAmount > 0 && (
+              <div className="mt-1 flex justify-between text-emerald-400">
+                <span>Giảm giá voucher</span>
+                <span className="font-mono-tech">-{formatVnd(createdOrder.discountAmount)}</span>
+              </div>
+            )}
+            <div className="mt-1 flex justify-between text-[#9E9A91]">
+              <span>Phí vận chuyển</span>
+              <span className="font-mono-tech text-[#F4F1EB]">
+                {createdOrder.shippingFee === 0 ? "Miễn phí" : formatVnd(createdOrder.shippingFee)}
+              </span>
+            </div>
+            <div className="mt-2 flex justify-between border-t border-white/10 pt-2 text-sm font-bold">
+              <span>Tổng thanh toán</span>
+              <span className="font-mono-tech text-[#D84A2E]">{formatVnd(createdOrder.totalAmount)}</span>
+            </div>
+          </div>
 
           <div className="mt-6 flex flex-wrap justify-end gap-3 border-t border-white/10 pt-5">
             <Link
@@ -373,7 +610,7 @@ export function CheckoutClient() {
           </h1>
         </div>
 
-        <form onSubmit={handlePlaceOrder} className="grid gap-8 lg:grid-cols-12">
+        <form onSubmit={handlePlaceOrder} noValidate className="grid gap-8 lg:grid-cols-12">
           {/* Left Form */}
           <div className="space-y-6 lg:col-span-7">
             {/* Address Book Shortcut or Guest Email */}
@@ -426,115 +663,305 @@ export function CheckoutClient() {
               <div className="grid gap-4 sm:grid-cols-2">
                 {!user && (
                   <div className="sm:col-span-2">
-                    <label className="mb-1 block text-xs text-[#9E9A91]">
+                    <label
+                      htmlFor="checkout-guest-email"
+                      className="mb-1 block text-xs text-[#9E9A91]"
+                    >
                       Email nhận thông báo đơn hàng *
                     </label>
                     <input
+                      id="checkout-guest-email"
+                      name="email"
                       type="email"
                       required
+                      autoComplete="email"
                       value={guestEmail}
-                      onChange={(e) => setGuestEmail(e.target.value)}
+                      onChange={(e) => {
+                        setGuestEmail(e.target.value);
+                        if (fieldErrors.guestEmail) {
+                          setFieldErrors((prev) => ({
+                            ...prev,
+                            guestEmail: validateSingleField("guestEmail", e.target.value),
+                          }));
+                        }
+                      }}
+                      onBlur={(e) => handleFieldBlur("guestEmail", e.target.value)}
+                      aria-invalid={Boolean(fieldErrors.guestEmail)}
+                      aria-describedby={
+                        fieldErrors.guestEmail ? "checkout-guest-email-error" : undefined
+                      }
                       placeholder="khachhang@gearvn.vn"
-                      className="w-full rounded-lg border border-white/15 bg-[#0A0A0C] px-3.5 py-2.5 text-sm text-[#F4F1EB] focus:border-[#D84A2E] focus:outline-none"
+                      className={`w-full rounded-lg border bg-[#0A0A0C] px-3.5 py-2.5 text-sm text-[#F4F1EB] focus:outline-none ${
+                        fieldErrors.guestEmail
+                          ? "border-[#D84A2E] focus:border-[#EA5A3D]"
+                          : "border-white/15 focus:border-[#D84A2E]"
+                      }`}
                     />
+                    {fieldErrors.guestEmail && (
+                      <p
+                        id="checkout-guest-email-error"
+                        role="alert"
+                        className="mt-1 text-xs text-[#EA5A3D]"
+                      >
+                        {fieldErrors.guestEmail}
+                      </p>
+                    )}
                   </div>
                 )}
 
                 <div>
-                  <label className="mb-1 block text-xs text-[#9E9A91]">
+                  <label
+                    htmlFor="checkout-receiver-name"
+                    className="mb-1 block text-xs text-[#9E9A91]"
+                  >
                     Tên người nhận *
                   </label>
                   <input
+                    id="checkout-receiver-name"
+                    name="receiverName"
                     type="text"
                     required
+                    autoComplete="name"
                     value={address.receiverName}
-                    onChange={(e) =>
-                      setAddress({ ...address, receiverName: e.target.value })
+                    onChange={(e) => updateAddressField("receiverName", e.target.value)}
+                    onBlur={(e) => handleFieldBlur("receiverName", e.target.value)}
+                    aria-invalid={Boolean(fieldErrors.receiverName)}
+                    aria-describedby={
+                      fieldErrors.receiverName ? "checkout-receiver-name-error" : undefined
                     }
-                    className="w-full rounded-lg border border-white/15 bg-[#0A0A0C] px-3.5 py-2.5 text-sm text-[#F4F1EB] focus:border-[#D84A2E] focus:outline-none"
+                    placeholder="Nguyễn Văn A"
+                    className={`w-full rounded-lg border bg-[#0A0A0C] px-3.5 py-2.5 text-sm text-[#F4F1EB] focus:outline-none ${
+                      fieldErrors.receiverName
+                        ? "border-[#D84A2E] focus:border-[#EA5A3D]"
+                        : "border-white/15 focus:border-[#D84A2E]"
+                    }`}
                   />
+                  {fieldErrors.receiverName && (
+                    <p
+                      id="checkout-receiver-name-error"
+                      role="alert"
+                      className="mt-1 text-xs text-[#EA5A3D]"
+                    >
+                      {fieldErrors.receiverName}
+                    </p>
+                  )}
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs text-[#9E9A91]">
+                  <label
+                    htmlFor="checkout-phone"
+                    className="mb-1 block text-xs text-[#9E9A91]"
+                  >
                     Số điện thoại *
                   </label>
                   <input
+                    id="checkout-phone"
+                    name="phone"
                     type="tel"
                     required
+                    autoComplete="tel"
+                    inputMode="tel"
                     value={address.phone}
-                    onChange={(e) =>
-                      setAddress({ ...address, phone: e.target.value })
-                    }
-                    className="w-full rounded-lg border border-white/15 bg-[#0A0A0C] px-3.5 py-2.5 text-sm text-[#F4F1EB] focus:border-[#D84A2E] focus:outline-none"
+                    onChange={(e) => updateAddressField("phone", e.target.value)}
+                    onBlur={(e) => handleFieldBlur("phone", e.target.value)}
+                    aria-invalid={Boolean(fieldErrors.phone)}
+                    aria-describedby={fieldErrors.phone ? "checkout-phone-error" : undefined}
+                    placeholder="0901234567"
+                    className={`w-full rounded-lg border bg-[#0A0A0C] px-3.5 py-2.5 text-sm text-[#F4F1EB] focus:outline-none ${
+                      fieldErrors.phone
+                        ? "border-[#D84A2E] focus:border-[#EA5A3D]"
+                        : "border-white/15 focus:border-[#D84A2E]"
+                    }`}
                   />
+                  {fieldErrors.phone && (
+                    <p
+                      id="checkout-phone-error"
+                      role="alert"
+                      className="mt-1 text-xs text-[#EA5A3D]"
+                    >
+                      {fieldErrors.phone}
+                    </p>
+                  )}
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs text-[#9E9A91]">
+                  <label
+                    htmlFor="checkout-province"
+                    className="mb-1 block text-xs text-[#9E9A91]"
+                  >
                     Tỉnh / Thành phố *
                   </label>
                   <input
+                    id="checkout-province"
+                    name="provinceCity"
                     type="text"
                     required
+                    list="vn-province-suggestions"
+                    autoComplete="address-level1"
                     value={address.provinceCity}
-                    onChange={(e) =>
-                      setAddress({ ...address, provinceCity: e.target.value })
+                    onChange={(e) => updateAddressField("provinceCity", e.target.value)}
+                    onBlur={(e) => handleFieldBlur("provinceCity", e.target.value)}
+                    aria-invalid={Boolean(fieldErrors.provinceCity)}
+                    aria-describedby={
+                      fieldErrors.provinceCity ? "checkout-province-error" : undefined
                     }
-                    className="w-full rounded-lg border border-white/15 bg-[#0A0A0C] px-3.5 py-2.5 text-sm text-[#F4F1EB] focus:border-[#D84A2E] focus:outline-none"
+                    placeholder="Chọn hoặc nhập Tỉnh/Thành..."
+                    className={`w-full rounded-lg border bg-[#0A0A0C] px-3.5 py-2.5 text-sm text-[#F4F1EB] focus:outline-none ${
+                      fieldErrors.provinceCity
+                        ? "border-[#D84A2E] focus:border-[#EA5A3D]"
+                        : "border-white/15 focus:border-[#D84A2E]"
+                    }`}
                   />
+                  <datalist id="vn-province-suggestions">
+                    {VN_PROVINCES.map((prov) => (
+                      <option key={prov} value={prov} />
+                    ))}
+                  </datalist>
+                  {fieldErrors.provinceCity && (
+                    <p
+                      id="checkout-province-error"
+                      role="alert"
+                      className="mt-1 text-xs text-[#EA5A3D]"
+                    >
+                      {fieldErrors.provinceCity}
+                    </p>
+                  )}
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs text-[#9E9A91]">
+                  <label
+                    htmlFor="checkout-district"
+                    className="mb-1 block text-xs text-[#9E9A91]"
+                  >
                     Quận / Huyện *
                   </label>
                   <input
+                    id="checkout-district"
+                    name="district"
                     type="text"
                     required
+                    list="vn-district-suggestions"
+                    autoComplete="address-level2"
                     value={address.district}
-                    onChange={(e) =>
-                      setAddress({ ...address, district: e.target.value })
+                    onChange={(e) => updateAddressField("district", e.target.value)}
+                    onBlur={(e) => handleFieldBlur("district", e.target.value)}
+                    aria-invalid={Boolean(fieldErrors.district)}
+                    aria-describedby={
+                      fieldErrors.district ? "checkout-district-error" : undefined
                     }
-                    className="w-full rounded-lg border border-white/15 bg-[#0A0A0C] px-3.5 py-2.5 text-sm text-[#F4F1EB] focus:border-[#D84A2E] focus:outline-none"
+                    placeholder="Chọn hoặc nhập Quận/Huyện..."
+                    className={`w-full rounded-lg border bg-[#0A0A0C] px-3.5 py-2.5 text-sm text-[#F4F1EB] focus:outline-none ${
+                      fieldErrors.district
+                        ? "border-[#D84A2E] focus:border-[#EA5A3D]"
+                        : "border-white/15 focus:border-[#D84A2E]"
+                    }`}
                   />
+                  <datalist id="vn-district-suggestions">
+                    {districtSuggestions.map((d) => (
+                      <option key={d} value={d} />
+                    ))}
+                  </datalist>
+                  {fieldErrors.district && (
+                    <p
+                      id="checkout-district-error"
+                      role="alert"
+                      className="mt-1 text-xs text-[#EA5A3D]"
+                    >
+                      {fieldErrors.district}
+                    </p>
+                  )}
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs text-[#9E9A91]">
+                  <label
+                    htmlFor="checkout-ward"
+                    className="mb-1 block text-xs text-[#9E9A91]"
+                  >
                     Phường / Xã *
                   </label>
                   <input
+                    id="checkout-ward"
+                    name="ward"
                     type="text"
                     required
+                    list="vn-ward-suggestions"
+                    autoComplete="address-level3"
                     value={address.ward}
-                    onChange={(e) =>
-                      setAddress({ ...address, ward: e.target.value })
-                    }
-                    className="w-full rounded-lg border border-white/15 bg-[#0A0A0C] px-3.5 py-2.5 text-sm text-[#F4F1EB] focus:border-[#D84A2E] focus:outline-none"
+                    onChange={(e) => updateAddressField("ward", e.target.value)}
+                    onBlur={(e) => handleFieldBlur("ward", e.target.value)}
+                    aria-invalid={Boolean(fieldErrors.ward)}
+                    aria-describedby={fieldErrors.ward ? "checkout-ward-error" : undefined}
+                    placeholder="Chọn hoặc nhập Phường/Xã..."
+                    className={`w-full rounded-lg border bg-[#0A0A0C] px-3.5 py-2.5 text-sm text-[#F4F1EB] focus:outline-none ${
+                      fieldErrors.ward
+                        ? "border-[#D84A2E] focus:border-[#EA5A3D]"
+                        : "border-white/15 focus:border-[#D84A2E]"
+                    }`}
                   />
+                  <datalist id="vn-ward-suggestions">
+                    {wardSuggestions.map((w) => (
+                      <option key={w} value={w} />
+                    ))}
+                  </datalist>
+                  {fieldErrors.ward && (
+                    <p
+                      id="checkout-ward-error"
+                      role="alert"
+                      className="mt-1 text-xs text-[#EA5A3D]"
+                    >
+                      {fieldErrors.ward}
+                    </p>
+                  )}
                 </div>
 
                 <div>
-                  <label className="mb-1 block text-xs text-[#9E9A91]">
+                  <label
+                    htmlFor="checkout-street"
+                    className="mb-1 block text-xs text-[#9E9A91]"
+                  >
                     Số nhà, tên đường *
                   </label>
                   <input
+                    id="checkout-street"
+                    name="streetDetail"
                     type="text"
                     required
+                    autoComplete="street-address"
                     value={address.streetDetail}
-                    onChange={(e) =>
-                      setAddress({ ...address, streetDetail: e.target.value })
+                    onChange={(e) => updateAddressField("streetDetail", e.target.value)}
+                    onBlur={(e) => handleFieldBlur("streetDetail", e.target.value)}
+                    aria-invalid={Boolean(fieldErrors.streetDetail)}
+                    aria-describedby={
+                      fieldErrors.streetDetail ? "checkout-street-error" : undefined
                     }
-                    className="w-full rounded-lg border border-white/15 bg-[#0A0A0C] px-3.5 py-2.5 text-sm text-[#F4F1EB] focus:border-[#D84A2E] focus:outline-none"
+                    placeholder="142 Nguyễn Thị Minh Khai"
+                    className={`w-full rounded-lg border bg-[#0A0A0C] px-3.5 py-2.5 text-sm text-[#F4F1EB] focus:outline-none ${
+                      fieldErrors.streetDetail
+                        ? "border-[#D84A2E] focus:border-[#EA5A3D]"
+                        : "border-white/15 focus:border-[#D84A2E]"
+                    }`}
                   />
+                  {fieldErrors.streetDetail && (
+                    <p
+                      id="checkout-street-error"
+                      role="alert"
+                      className="mt-1 text-xs text-[#EA5A3D]"
+                    >
+                      {fieldErrors.streetDetail}
+                    </p>
+                  )}
                 </div>
 
                 <div className="sm:col-span-2">
-                  <label className="mb-1 block text-xs text-[#9E9A91]">
+                  <label
+                    htmlFor="checkout-note"
+                    className="mb-1 block text-xs text-[#9E9A91]"
+                  >
                     Ghi chú đơn hàng
                   </label>
                   <input
+                    id="checkout-note"
+                    name="note"
                     type="text"
                     value={note}
                     onChange={(e) => setNote(e.target.value)}
@@ -587,6 +1014,33 @@ export function CheckoutClient() {
                   </div>
                 </button>
               </div>
+
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#0A0A0C]/70 px-3.5 py-2.5 text-xs text-[#9E9A91]">
+                <span className="inline-flex items-center gap-1.5">
+                  <ShieldCheck className="h-4 w-4 text-[#D84A2E]" />
+                  <span>Cần hỗ trợ thanh toán, vận chuyển hoặc đổi trả?</span>
+                </span>
+                <div className="flex flex-wrap gap-3">
+                  <Link
+                    href="/policies#payment-support"
+                    className="font-medium text-[#EA5A3D] hover:underline"
+                  >
+                    Hỗ trợ thanh toán
+                  </Link>
+                  <Link
+                    href="/policies#shipping"
+                    className="hover:text-[#F4F1EB] hover:underline"
+                  >
+                    Vận chuyển
+                  </Link>
+                  <Link
+                    href="/policies#returns"
+                    className="hover:text-[#F4F1EB] hover:underline"
+                  >
+                    Đổi trả &amp; Bảo hành
+                  </Link>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -597,45 +1051,81 @@ export function CheckoutClient() {
                 Tóm tắt đơn hàng ({cart?.totalQuantity ?? 0})
               </h2>
 
-              <ul className="mt-4 max-h-64 divide-y divide-white/10 overflow-y-auto">
-                {items.map((item) => (
-                  <li key={item.id} className="flex items-start justify-between gap-3 py-3 text-sm">
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate font-medium text-[#F4F1EB]">
-                        {item.productName}
-                      </p>
-                      <p className="font-mono-tech text-xs text-[#9E9A91]">
-                        {item.itemType === "CUSTOM_3D" ? "Custom 3D" : item.variantName} × {item.quantity}
-                      </p>
-                    </div>
-                    <span className="font-mono-tech font-semibold text-[#F4F1EB]">
-                      {formatVnd(item.lineTotal)}
-                    </span>
-                  </li>
-                ))}
+              <ul className="mt-4 max-h-80 divide-y divide-white/10 overflow-y-auto pr-1">
+                {items.map((item) => {
+                  const isCustom = item.itemType === "CUSTOM_3D";
+                  return (
+                    <li key={item.id} className="py-3 text-sm">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <p className="font-medium leading-snug text-[#F4F1EB]">
+                            {item.productName}
+                          </p>
+                          <p className="font-mono-tech mt-0.5 text-xs text-[#9E9A91]">
+                            {isCustom
+                              ? `Custom 3D · ${item.skuOrBuildCode}`
+                              : item.variantName}{" "}
+                            × {item.quantity}
+                          </p>
+                        </div>
+                        <span className="font-mono-tech shrink-0 font-semibold text-[#F4F1EB]">
+                          {formatVnd(item.lineTotal)}
+                        </span>
+                      </div>
+
+                      {isCustom && (
+                        <CustomBuildDetailsDisclosure
+                          buildCode={item.skuOrBuildCode}
+                          productSlug={item.productSlug}
+                          customComponents={item.customComponents}
+                          snapshotJson={item.customSnapshotJson}
+                          engravingText={item.engravingText}
+                          compact
+                        />
+                      )}
+                    </li>
+                  );
+                })}
               </ul>
 
               {/* Voucher Input */}
               <div className="mt-4 border-t border-white/10 pt-4">
+                <label
+                  htmlFor="checkout-voucher-code"
+                  className="sr-only"
+                >
+                  Mã giảm giá
+                </label>
                 <div className="flex items-center gap-2">
                   <div className="relative flex-1">
                     <Ticket className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#9E9A91]" />
                     <input
+                      id="checkout-voucher-code"
                       type="text"
                       value={voucherCodeInput}
                       onChange={(e) => setVoucherCodeInput(e.target.value)}
                       placeholder="Nhập mã voucher..."
-                      className="w-full rounded-lg border border-white/15 bg-[#0A0A0C] py-2 pl-9 pr-3 text-xs text-[#F4F1EB] uppercase focus:border-[#D84A2E] focus:outline-none"
+                      className="w-full rounded-lg border border-white/15 bg-[#0A0A0C] py-2 pl-9 pr-3 text-xs uppercase text-[#F4F1EB] focus:border-[#D84A2E] focus:outline-none"
                     />
                   </div>
                   <button
                     type="button"
                     disabled={isValidatingVoucher}
                     onClick={() => void handleApplyVoucher()}
-                    className="rounded-lg border border-white/20 bg-[#1B1B21] px-4 py-2 text-xs font-semibold text-[#F4F1EB] hover:border-[#D84A2E]"
+                    className="rounded-lg border border-white/20 bg-[#1B1B21] px-4 py-2 text-xs font-semibold text-[#F4F1EB] hover:border-[#D84A2E] disabled:opacity-60"
                   >
                     {isValidatingVoucher ? "..." : "Áp dụng"}
                   </button>
+                  {activeVoucherCode && (
+                    <button
+                      type="button"
+                      onClick={handleClearVoucher}
+                      aria-label="Gỡ mã giảm giá"
+                      className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/15 bg-[#0A0A0C] text-[#9E9A91] hover:border-[#D84A2E] hover:text-[#F4F1EB]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
 
                 <div className="mt-2 flex flex-wrap gap-1.5">
@@ -651,10 +1141,17 @@ export function CheckoutClient() {
                   ))}
                 </div>
 
-                {appliedVoucher && (
+                {isValidatingVoucher && activeVoucherCode && (
+                  <p className="mt-2 text-xs text-[#9E9A91]">
+                    Đang tính lại mã {activeVoucherCode} theo giỏ hàng hiện tại…
+                  </p>
+                )}
+
+                {appliedVoucher && !isValidatingVoucher && (
                   <p
+                    data-testid="voucher-status-message"
                     className={`mt-2 text-xs ${
-                      appliedVoucher.isValid ? "text-emerald-400" : "text-[#D84A2E]"
+                      appliedVoucher.isValid ? "text-emerald-400" : "text-[#EA5A3D]"
                     }`}
                   >
                     {appliedVoucher.message}
@@ -666,14 +1163,14 @@ export function CheckoutClient() {
               <div className="mt-4 space-y-2 border-t border-white/10 pt-4 text-sm">
                 <div className="flex justify-between text-[#9E9A91]">
                   <span>Tạm tính</span>
-                  <span className="font-mono-tech text-[#F4F1EB]">
+                  <span data-testid="checkout-subtotal" className="font-mono-tech text-[#F4F1EB]">
                     {formatVnd(subtotal)}
                   </span>
                 </div>
                 {discountAmount > 0 && (
                   <div className="flex justify-between text-emerald-400">
                     <span>Giảm giá ({appliedVoucher?.code})</span>
-                    <span className="font-mono-tech">
+                    <span data-testid="checkout-discount" className="font-mono-tech">
                       -{formatVnd(discountAmount)}
                     </span>
                   </div>
@@ -686,21 +1183,27 @@ export function CheckoutClient() {
                 </div>
                 <div className="flex justify-between border-t border-white/10 pt-3 text-base font-bold">
                   <span>Tổng thanh toán</span>
-                  <span className="font-mono-tech text-xl text-[#D84A2E]">
+                  <span
+                    data-testid="checkout-total"
+                    className="font-mono-tech text-xl text-[#D84A2E]"
+                  >
                     {formatVnd(estimatedTotal)}
                   </span>
                 </div>
               </div>
 
               {submitError && (
-                <div className="mt-4 rounded-xl border border-[#D84A2E]/50 bg-[#D84A2E]/15 p-3 text-xs text-[#F4F1EB]">
+                <div
+                  role="alert"
+                  className="mt-4 rounded-xl border border-[#D84A2E]/50 bg-[#D84A2E]/15 p-3 text-xs text-[#F4F1EB]"
+                >
                   {submitError}
                 </div>
               )}
 
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || isValidatingVoucher}
                 className="mt-5 flex w-full items-center justify-center gap-2 rounded-full bg-[#D84A2E] px-6 py-3.5 text-sm font-semibold text-[#F4F1EB] transition-colors hover:bg-[#EA5A3D] disabled:opacity-60"
               >
                 {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}

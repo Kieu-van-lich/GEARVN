@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
@@ -168,17 +168,39 @@ export function ProductsCatalogClient() {
   const [isFilterSheetOpen, setIsFilterSheetOpen] = useState(false);
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
 
-  // Parsed filter state from URL
-  const categorySlug = searchParams.get("categorySlug") ?? "";
-  const search = searchParams.get("search") ?? "";
-  const customizable3d = searchParams.get("customizable3d") === "true";
-  const experienceable = searchParams.get("experienceable") === "true";
-  const inStockOnly = searchParams.get("inStockOnly") === "true";
-  const minPrice = searchParams.get("minPrice") ?? "";
-  const maxPrice = searchParams.get("maxPrice") ?? "";
-  const maxWeightG = searchParams.get("maxWeightG") ?? "";
-  const sortBy = searchParams.get("sortBy") ?? "featured";
-  const page = Number(searchParams.get("page") ?? "1") || 1;
+  // Synchronized filter query state immune to Slow 3G router race conditions
+  const [queryString, setQueryString] = useState<string>(() => searchParams.toString());
+  const latestParamsRef = useRef<string>(queryString);
+  const pendingQueryRef = useRef<string | null>(null);
+  const fetchSeqRef = useRef<number>(0);
+
+  useEffect(() => {
+    const incoming = searchParams.toString();
+    if (pendingQueryRef.current !== null) {
+      if (incoming === pendingQueryRef.current) {
+        pendingQueryRef.current = null;
+      }
+      return;
+    }
+    if (incoming !== latestParamsRef.current) {
+      latestParamsRef.current = incoming;
+      setQueryString(incoming);
+    }
+  }, [searchParams]);
+
+  const effectiveParams = useMemo(() => new URLSearchParams(queryString), [queryString]);
+
+  // Parsed filter state from synchronized queryString
+  const categorySlug = effectiveParams.get("categorySlug") ?? "";
+  const search = effectiveParams.get("search") ?? "";
+  const customizable3d = effectiveParams.get("customizable3d") === "true";
+  const experienceable = effectiveParams.get("experienceable") === "true";
+  const inStockOnly = effectiveParams.get("inStockOnly") === "true";
+  const minPrice = effectiveParams.get("minPrice") ?? "";
+  const maxPrice = effectiveParams.get("maxPrice") ?? "";
+  const maxWeightG = effectiveParams.get("maxWeightG") ?? "";
+  const sortBy = effectiveParams.get("sortBy") ?? "featured";
+  const page = Number(effectiveParams.get("page") ?? "1") || 1;
 
   const [searchInput, setSearchInput] = useState(search);
 
@@ -188,7 +210,7 @@ export function ProductsCatalogClient() {
 
   const activeSpecs = useMemo(() => {
     const out: Record<string, string> = {};
-    searchParams.forEach((value, key) => {
+    effectiveParams.forEach((value, key) => {
       if (!value) return;
       if (key.startsWith("specs[") && key.endsWith("]")) {
         out[key.slice(6, -1)] = value;
@@ -199,7 +221,7 @@ export function ProductsCatalogClient() {
       }
     });
     return out;
-  }, [searchParams]);
+  }, [effectiveParams]);
 
   const activeCategory = useMemo(
     () => categories.find((c) => c.slug === categorySlug) ?? null,
@@ -240,9 +262,11 @@ export function ProductsCatalogClient() {
     };
   }, []);
 
-  // Fetch Products whenever URL searchParams change
+  // Fetch Products whenever synchronized filter params change (with AbortController + seq guard)
   useEffect(() => {
-    let active = true;
+    const seq = ++fetchSeqRef.current;
+    const controller = new AbortController();
+
     async function loadProducts() {
       setIsLoading(true);
       setOfflineNotice(null);
@@ -267,45 +291,46 @@ export function ProductsCatalogClient() {
       try {
         const data = await apiFetch<PagedResult<ProductSummaryDto>>(
           `/api/products?${query.toString()}`,
-          { skipAuth: true },
+          { skipAuth: true, signal: controller.signal },
         );
-        if (active) {
+        if (!controller.signal.aborted && seq === fetchSeqRef.current) {
           setProductsPage(data);
           setIsLoading(false);
         }
       } catch {
-        if (active) {
-          // Graceful offline filter on fallback sample data so page never crashes
-          const localFiltered = FALLBACK_PRODUCTS.filter((p) => {
-            if (categorySlug && p.categorySlug !== categorySlug) return false;
-            if (
-              search &&
-              !p.name.toLowerCase().includes(search.toLowerCase()) &&
-              !p.slug.toLowerCase().includes(search.toLowerCase())
-            ) {
-              return false;
-            }
-            if (customizable3d && !p.isCustomizable3D) return false;
-            if (experienceable && !p.isExperienceable) return false;
-            return true;
-          });
-          setProductsPage({
-            items: localFiltered,
-            page: 1,
-            pageSize: 12,
-            totalItems: localFiltered.length,
-            totalPages: 1,
-          });
-          setOfflineNotice(
-            "Đang hiển thị danh mục mẫu (Backend API chưa kết nối).",
-          );
-          setIsLoading(false);
-        }
+        if (controller.signal.aborted || seq !== fetchSeqRef.current) return;
+        // Graceful offline filter on fallback sample data so page never crashes
+        const localFiltered = FALLBACK_PRODUCTS.filter((p) => {
+          if (categorySlug && p.categorySlug !== categorySlug) return false;
+          if (
+            search &&
+            !p.name.toLowerCase().includes(search.toLowerCase()) &&
+            !p.slug.toLowerCase().includes(search.toLowerCase())
+          ) {
+            return false;
+          }
+          if (minPrice && p.basePrice < Number(minPrice)) return false;
+          if (maxPrice && p.basePrice > Number(maxPrice)) return false;
+          if (customizable3d && !p.isCustomizable3D) return false;
+          if (experienceable && !p.isExperienceable) return false;
+          return true;
+        });
+        setProductsPage({
+          items: localFiltered,
+          page: 1,
+          pageSize: 12,
+          totalItems: localFiltered.length,
+          totalPages: 1,
+        });
+        setOfflineNotice(
+          "Đang hiển thị danh mục mẫu (Backend API chưa kết nối).",
+        );
+        setIsLoading(false);
       }
     }
     void loadProducts();
     return () => {
-      active = false;
+      controller.abort();
     };
   }, [
     categorySlug,
@@ -323,96 +348,61 @@ export function ProductsCatalogClient() {
 
   const updateUrlParams = useCallback(
     (mutator: (params: URLSearchParams) => void, resetPage = true) => {
-      const next = new URLSearchParams(searchParams.toString());
+      const next = new URLSearchParams(latestParamsRef.current);
       mutator(next);
       if (resetPage) {
         next.delete("page");
       }
       const qs = next.toString();
+      latestParamsRef.current = qs;
+      pendingQueryRef.current = qs;
+      setQueryString(qs);
       router.replace(qs ? `/products?${qs}` : "/products", { scroll: false });
     },
-    [router, searchParams],
+    [router],
   );
 
   const clearAllFilters = () => {
     setSearchInput("");
+    latestParamsRef.current = "";
+    pendingQueryRef.current = "";
+    setQueryString("");
     router.replace("/products", { scroll: false });
   };
 
   const activeFilterChips = useMemo(() => {
-    const chips: { key: string; label: string; remove: () => void }[] = [];
+    const chips: { key: string; label: string; kind: string; specKey?: string }[] = [];
     if (activeCategory) {
-      chips.push({
-        key: "category",
-        label: activeCategory.name,
-        remove: () =>
-          updateUrlParams((p) => {
-            p.delete("categorySlug");
-            // Clear category-specific specs too
-            for (const key of Array.from(p.keys())) {
-              if (key.startsWith("specs[") || key.startsWith("spec.")) {
-                p.delete(key);
-              }
-            }
-          }),
-      });
+      chips.push({ key: "category", label: activeCategory.name, kind: "category" });
     }
     if (search) {
-      chips.push({
-        key: "search",
-        label: `Từ khóa: ${search}`,
-        remove: () => updateUrlParams((p) => p.delete("search")),
-      });
+      chips.push({ key: "search", label: `Từ khóa: ${search}`, kind: "search" });
     }
     if (customizable3d) {
-      chips.push({
-        key: "customizable3d",
-        label: "Có Studio 3D",
-        remove: () => updateUrlParams((p) => p.delete("customizable3d")),
-      });
+      chips.push({ key: "customizable3d", label: "Có Studio 3D", kind: "customizable3d" });
     }
     if (experienceable) {
-      chips.push({
-        key: "experienceable",
-        label: "Thử tại Showroom",
-        remove: () => updateUrlParams((p) => p.delete("experienceable")),
-      });
+      chips.push({ key: "experienceable", label: "Thử tại Showroom", kind: "experienceable" });
     }
     if (inStockOnly) {
-      chips.push({
-        key: "inStockOnly",
-        label: "Còn hàng",
-        remove: () => updateUrlParams((p) => p.delete("inStockOnly")),
-      });
+      chips.push({ key: "inStockOnly", label: "Còn hàng", kind: "inStockOnly" });
     }
     if (minPrice || maxPrice) {
       chips.push({
         key: "price",
         label: `Giá ${minPrice ? `${Number(minPrice) / 1_000_000}tr` : "0"} – ${maxPrice ? `${Number(maxPrice) / 1_000_000}tr` : "∞"}`,
-        remove: () =>
-          updateUrlParams((p) => {
-            p.delete("minPrice");
-            p.delete("maxPrice");
-          }),
+        kind: "price",
       });
     }
     if (maxWeightG) {
-      chips.push({
-        key: "maxWeightG",
-        label: `≤ ${maxWeightG}g`,
-        remove: () => updateUrlParams((p) => p.delete("maxWeightG")),
-      });
+      chips.push({ key: "maxWeightG", label: `≤ ${maxWeightG}g`, kind: "maxWeightG" });
     }
     for (const [k, v] of Object.entries(activeSpecs)) {
       chips.push({
         key: `spec-${k}`,
         label: `${getSpecLabel(k)}: ${v}`,
-        remove: () =>
-          updateUrlParams((p) => {
-            p.delete(`specs[${k}]`);
-            p.delete(`spec.${k}`);
-            p.delete(k);
-          }),
+        kind: "spec",
+        specKey: k,
       });
     }
     return chips;
@@ -426,8 +416,53 @@ export function ProductsCatalogClient() {
     maxPrice,
     maxWeightG,
     activeSpecs,
-    updateUrlParams,
   ]);
+
+  const handleRemoveChip = (chip: { kind: string; specKey?: string }) => {
+    switch (chip.kind) {
+      case "category":
+        updateUrlParams((p) => {
+          p.delete("categorySlug");
+          for (const key of Array.from(p.keys())) {
+            if (key.startsWith("specs[") || key.startsWith("spec.")) {
+              p.delete(key);
+            }
+          }
+        });
+        break;
+      case "search":
+        updateUrlParams((p) => p.delete("search"));
+        break;
+      case "customizable3d":
+        updateUrlParams((p) => p.delete("customizable3d"));
+        break;
+      case "experienceable":
+        updateUrlParams((p) => p.delete("experienceable"));
+        break;
+      case "inStockOnly":
+        updateUrlParams((p) => p.delete("inStockOnly"));
+        break;
+      case "price":
+        updateUrlParams((p) => {
+          p.delete("minPrice");
+          p.delete("maxPrice");
+        });
+        break;
+      case "maxWeightG":
+        updateUrlParams((p) => p.delete("maxWeightG"));
+        break;
+      case "spec":
+        if (chip.specKey) {
+          const k = chip.specKey;
+          updateUrlParams((p) => {
+            p.delete(`specs[${k}]`);
+            p.delete(`spec.${k}`);
+            p.delete(k);
+          });
+        }
+        break;
+    }
+  };
 
   const filterControls = (
     <div className="space-y-6">
@@ -726,8 +761,8 @@ export function ProductsCatalogClient() {
               <span>Bộ lọc ({activeFilterChips.length})</span>
             </button>
 
-            <span className="font-mono-tech text-xs text-[#9E9A91]">
-              {productsPage.totalItems} sản phẩm
+            <span data-testid="catalog-result-count" className="font-mono-tech text-xs text-[#9E9A91]">
+              {isLoading ? "Đang lọc..." : `${productsPage.totalItems} sản phẩm`}
             </span>
           </div>
 
@@ -751,7 +786,7 @@ export function ProductsCatalogClient() {
               <button
                 key={chip.key}
                 type="button"
-                onClick={chip.remove}
+                onClick={() => handleRemoveChip(chip)}
                 className="inline-flex items-center gap-1.5 rounded-full border border-[#D84A2E]/40 bg-[#D84A2E]/15 px-3 py-1 text-xs font-medium text-[#F4F1EB] hover:bg-[#D84A2E]/30"
               >
                 <span>{chip.label}</span>
@@ -861,6 +896,11 @@ export function ProductsCatalogClient() {
                         )}
 
                         <div className="mt-auto pt-4">
+                          {product.isCustomizable3D && (
+                            <p className="font-mono-tech text-[10px] uppercase tracking-wider text-[#C89B6E]">
+                              Giá kit từ
+                            </p>
+                          )}
                           <p className="font-mono-tech mb-3 text-lg font-bold text-[#F4F1EB]">
                             {formatVnd(product.basePrice)}
                           </p>
@@ -968,10 +1008,11 @@ export function ProductsCatalogClient() {
               </button>
               <button
                 type="button"
+                data-testid="mobile-filter-apply-btn"
                 onClick={() => setIsFilterSheetOpen(false)}
                 className="flex-1 rounded-full bg-[#D84A2E] px-5 py-2.5 text-xs font-semibold text-[#F4F1EB]"
               >
-                Xem {productsPage.totalItems} sản phẩm
+                {isLoading ? "Đang lọc..." : `Xem ${productsPage.totalItems} sản phẩm`}
               </button>
             </div>
           </div>

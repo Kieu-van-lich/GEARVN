@@ -105,7 +105,7 @@ const FALLBACK_DETAILS: Record<string, ProductDetailDto> = {
     isCustomizable3D: true,
     isExperienceable: true,
     model3DType: "HEADPHONE_ARC",
-    averageRating: 5.0,
+    averageRating: 0,
     reviewCount: 0,
     variants: [
       {
@@ -145,7 +145,7 @@ const FALLBACK_DETAILS: Record<string, ProductDetailDto> = {
     isCustomizable3D: true,
     isExperienceable: true,
     model3DType: "MOUSE_PRO",
-    averageRating: 4.8,
+    averageRating: 0,
     reviewCount: 0,
     variants: [
       {
@@ -501,13 +501,22 @@ export function ProductDetailClient({ slug }: { slug: string }) {
             {/* Price & Stock */}
             <div className="flex flex-wrap items-baseline justify-between gap-4 rounded-2xl border border-white/10 bg-[#131317] px-5 py-4">
               <div>
-                <p className="text-xs text-[#9E9A91]">Giá niêm yết</p>
+                <p className="text-xs text-[#9E9A91]">
+                  {product.isCustomizable3D
+                    ? `Giá kit từ ${formatVnd(product.basePrice)}`
+                    : "Giá niêm yết"}
+                </p>
                 <p
                   data-testid="detail-effective-price"
                   className="font-mono-tech text-2xl font-bold text-[#F4F1EB] sm:text-3xl"
                 >
                   {formatVnd(effectivePrice)}
                 </p>
+                {product.isCustomizable3D && (
+                  <p className="mt-1 text-[11px] text-[#9E9A91]">
+                    Trong Studio 3D, tổng giá build sẽ cộng thêm switch, keycap &amp; phụ kiện bạn chọn.
+                  </p>
+                )}
               </div>
               <div className="text-right">
                 {selectedVariant && (
@@ -610,7 +619,7 @@ export function ProductDetailClient({ slug }: { slug: string }) {
               <div className="flex flex-wrap gap-3">
                 {product.isCustomizable3D && (
                   <Link
-                    href={`/studio-3d/${product.slug}`}
+                    href={`/studio-3d/${product.slug}${selectedVariant ? `?variant=${encodeURIComponent(selectedVariant.variantCode)}` : ""}`}
                     prefetch={false}
                     className="inline-flex flex-1 items-center justify-center gap-2 rounded-full border border-[#D84A2E]/60 bg-[#D84A2E]/10 px-5 py-2.5 text-sm font-semibold text-[#F4F1EB] transition-colors hover:bg-[#D84A2E] hover:text-[#F4F1EB]"
                   >
@@ -668,16 +677,20 @@ export function ProductDetailClient({ slug }: { slug: string }) {
           </div>
 
           <div className="space-y-4 lg:col-span-6">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-3">
               <h2 className="font-heading text-xl font-bold">
                 Đánh giá từ khách hàng ({product.reviewCount})
               </h2>
-              <div className="flex items-center gap-1.5 text-sm">
-                <Star className="h-4 w-4 fill-[#D84A2E] text-[#D84A2E]" />
-                <span className="font-mono-tech font-semibold">
-                  {product.averageRating > 0 ? product.averageRating.toFixed(1) : "5.0"}
-                </span>
-              </div>
+              {product.reviewCount > 0 ? (
+                <div className="flex items-center gap-1.5 text-sm">
+                  <Star className="h-4 w-4 fill-[#D84A2E] text-[#D84A2E]" />
+                  <span className="font-mono-tech font-semibold">
+                    {product.averageRating.toFixed(1)}
+                  </span>
+                </div>
+              ) : (
+                <span className="text-xs text-[#9E9A91]">Chưa có đánh giá nào</span>
+              )}
             </div>
 
             {product.reviews.length === 0 ? (

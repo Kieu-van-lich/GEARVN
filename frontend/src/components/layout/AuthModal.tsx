@@ -1,13 +1,113 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import { GoogleLogin } from "@react-oauth/google";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { X, Loader2, Mail, Lock, User as UserIcon, Phone } from "lucide-react";
 import { useAuthStore } from "@/stores/auth-store";
 
-const HAS_GOOGLE_CLIENT_ID = Boolean(
-  process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim(),
-);
+const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim() || "";
+const HAS_GOOGLE_CLIENT_ID = Boolean(GOOGLE_CLIENT_ID);
+
+declare global {
+  interface Window {
+    google?: {
+      accounts?: {
+        id?: {
+          initialize: (config: {
+            client_id: string;
+            callback: (response: { credential?: string }) => void;
+          }) => void;
+          renderButton: (
+            parent: HTMLElement,
+            options: Record<string, unknown>,
+          ) => void;
+        };
+      };
+    };
+  }
+}
+
+// Module-level singleton guard so google.accounts.id.initialize() runs AT MOST ONCE per app lifecycle
+let gsiInitializedForClientId: string | null = null;
+let activeCredentialCallback: ((credential: string) => void) | null = null;
+
+function ensureGsiInitialized(clientId: string): boolean {
+  const gsiId = window.google?.accounts?.id;
+  if (!gsiId) return false;
+  if (gsiInitializedForClientId !== clientId) {
+    gsiId.initialize({
+      client_id: clientId,
+      callback: (response) => {
+        if (response.credential) {
+          activeCredentialCallback?.(response.credential);
+        }
+      },
+    });
+    gsiInitializedForClientId = clientId;
+  }
+  return true;
+}
+
+function SingletonGoogleSignInButton({
+  clientId,
+  onCredential,
+}: {
+  clientId: string;
+  onCredential: (credential: string) => void;
+}) {
+  const buttonContainerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    activeCredentialCallback = onCredential;
+    return () => {
+      if (activeCredentialCallback === onCredential) {
+        activeCredentialCallback = null;
+      }
+    };
+  }, [onCredential]);
+
+  useEffect(() => {
+    let cancelled = false;
+    let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+    const mountButton = () => {
+      if (cancelled || !buttonContainerRef.current) return false;
+      if (!ensureGsiInitialized(clientId)) return false;
+
+      buttonContainerRef.current.innerHTML = "";
+      window.google?.accounts?.id?.renderButton(buttonContainerRef.current, {
+        theme: "filled_black",
+        shape: "pill",
+        size: "large",
+        text: "continue_with",
+        width: 280,
+      });
+      return true;
+    };
+
+    if (!mountButton()) {
+      let attempts = 0;
+      pollTimer = setInterval(() => {
+        attempts += 1;
+        if (mountButton() || attempts > 30) {
+          if (pollTimer) clearInterval(pollTimer);
+        }
+      }, 200);
+    }
+
+    return () => {
+      cancelled = true;
+      if (pollTimer) clearInterval(pollTimer);
+    };
+  }, [clientId]);
+
+  return (
+    <div
+      ref={buttonContainerRef}
+      data-testid="google-signin-button-slot"
+      className="flex min-h-[42px] justify-center"
+    />
+  );
+}
 
 export function AuthModal() {
   const isAuthModalOpen = useAuthStore((s) => s.isAuthModalOpen);
@@ -115,14 +215,16 @@ export function AuthModal() {
           {authModalTab === "register" && (
             <>
               <div>
-                <label className="mb-1 block text-xs font-medium text-[#9E9A91]">
+                <label htmlFor="auth-fullname" className="mb-1 block text-xs font-medium text-[#9E9A91]">
                   Họ và tên
                 </label>
                 <div className="relative">
                   <UserIcon className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#9E9A91]" />
                   <input
+                    id="auth-fullname"
                     type="text"
                     required
+                    autoComplete="name"
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
                     placeholder="Nguyễn Minh Quân"
@@ -132,13 +234,15 @@ export function AuthModal() {
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-[#9E9A91]">
+                <label htmlFor="auth-phone" className="mb-1 block text-xs font-medium text-[#9E9A91]">
                   Số điện thoại (tùy chọn)
                 </label>
                 <div className="relative">
                   <Phone className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#9E9A91]" />
                   <input
+                    id="auth-phone"
                     type="tel"
+                    autoComplete="tel"
                     value={phone}
                     onChange={(e) => setPhone(e.target.value)}
                     placeholder="0901234567"
@@ -150,12 +254,16 @@ export function AuthModal() {
           )}
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-[#9E9A91]">Email</label>
+            <label htmlFor="auth-email" className="mb-1 block text-xs font-medium text-[#9E9A91]">
+              Email
+            </label>
             <div className="relative">
               <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#9E9A91]" />
               <input
+                id="auth-email"
                 type="email"
                 required
+                autoComplete="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="gamer@gearvn.vn"
@@ -165,15 +273,17 @@ export function AuthModal() {
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-[#9E9A91]">
+            <label htmlFor="auth-password" className="mb-1 block text-xs font-medium text-[#9E9A91]">
               Mật khẩu (tối thiểu 8 ký tự)
             </label>
             <div className="relative">
               <Lock className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#9E9A91]" />
               <input
+                id="auth-password"
                 type="password"
                 required
                 minLength={8}
+                autoComplete={authModalTab === "login" ? "current-password" : "new-password"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
@@ -201,23 +311,12 @@ export function AuthModal() {
         </div>
 
         {HAS_GOOGLE_CLIENT_ID ? (
-          <div className="flex justify-center">
-            <GoogleLogin
-              onSuccess={(credentialResponse) => {
-                if (credentialResponse.credential) {
-                  void loginWithGoogle(credentialResponse.credential);
-                }
-              }}
-              onError={() => {
-                useAuthStore.setState({
-                  error: "Không thể xác thực Google OAuth lúc này.",
-                });
-              }}
-              theme="filled_black"
-              shape="pill"
-              text={authModalTab === "login" ? "signin_with" : "signup_with"}
-            />
-          </div>
+          <SingletonGoogleSignInButton
+            clientId={GOOGLE_CLIENT_ID}
+            onCredential={(cred) => {
+              void loginWithGoogle(cred);
+            }}
+          />
         ) : (
           <p className="rounded-lg border border-white/10 bg-[#0A0A0C] px-3 py-2 text-center text-xs text-[#9E9A91]">
             Đăng nhập nhanh bằng Google sẽ kích hoạt khi cấu hình biến môi trường{" "}
