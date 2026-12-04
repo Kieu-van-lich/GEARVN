@@ -1,0 +1,6 @@
+<Solution>
+  <Project Path="Gearvn.Api/Gearvn.Api.csproj" />
+  <Project Path="Gearvn.Core/Gearvn.Core.csproj" />
+  <Project Path="Gearvn.Infrastructure/Gearvn.Infrastructure.csproj" />
+  <Project Path="Gearvn.Tests/Gearvn.Tests.csproj" />
+</Solution>

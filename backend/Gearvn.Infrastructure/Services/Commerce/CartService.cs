@@ -1,0 +1,495 @@
+using System.Text.Json;
+using Gearvn.Core.DTOs.Commerce;
+using Gearvn.Core.Entities;
+using Gearvn.Core.Interfaces;
+using Gearvn.Infrastructure.Data;
+using Microsoft.EntityFrameworkCore;
+
+namespace Gearvn.Infrastructure.Services.Commerce;
+
+public class CartService : ICartService
+{
+    private const string ActiveStatus = "ACTIVE";
+    private readonly AppDbContext _db;
+
+    public CartService(AppDbContext db)
+    {
+        _db = db;
+    }
+
+    public async Task<CartDto> GetCartAsync(Guid? userId, string? sessionToken, CancellationToken ct = default)
+    {
+        var cart = await LoadCartAsync(userId, sessionToken, asNoTracking: true, ct);
+        if (cart is null)
+        {
+            return new CartDto
+            {
+                SessionToken = userId.HasValue ? null : sessionToken?.Trim(),
+                Items = [],
+                TotalQuantity = 0,
+                Subtotal = 0,
+                UpdatedAt = DateTime.UtcNow
+            };
+        }
+
+        return await MapToCartDtoAsync(cart, ct);
+    }
+
+    public async Task<CommerceResult<CartDto>> AddItemAsync(
+        Guid? userId,
+        string? sessionToken,
+        AddCartItemRequest request,
+        CancellationToken ct = default)
+    {
+        var normalizedSession = sessionToken?.Trim();
+        if (!userId.HasValue && string.IsNullOrWhiteSpace(normalizedSession))
+        {
+            return CommerceResult<CartDto>.Failure(400, "Thiếu thông tin người dùng hoặc X-Cart-Session.");
+        }
+
+        if (request.Quantity <= 0)
+        {
+            return CommerceResult<CartDto>.Failure(400, "Số lượng phải lớn hơn 0.");
+        }
+
+        var hasVariant = request.VariantId.HasValue;
+        var hasCustom = request.SavedConfigId.HasValue || !string.IsNullOrWhiteSpace(request.ShareCode);
+        if (hasVariant == hasCustom)
+        {
+            return CommerceResult<CartDto>.Failure(400, "Vui lòng chọn variantId hoặc savedConfigId/shareCode hợp lệ.");
+        }
+
+        var cart = await LoadCartAsync(userId, normalizedSession, asNoTracking: false, ct);
+        if (cart is null)
+        {
+            cart = new Cart
+            {
+                UserId = userId,
+                SessionToken = userId.HasValue ? null : normalizedSession,
+                UpdatedAt = DateTime.UtcNow
+            };
+            _db.Carts.Add(cart);
+        }
+
+        if (hasVariant)
+        {
+            var variant = await _db.ProductVariants
+                .Include(v => v.Product)
+                .FirstOrDefaultAsync(v => v.Id == request.VariantId!.Value, ct);
+
+            if (variant is null || !variant.IsActive || variant.Product.Status != ActiveStatus)
+            {
+                return CommerceResult<CartDto>.Failure(404, "Không tìm thấy biến thể sản phẩm đang mở bán.");
+            }
+
+            var existingItem = cart.Items.FirstOrDefault(i => i.VariantId == variant.Id && i.SavedConfigId == null);
+            var newQuantity = (existingItem?.Quantity ?? 0) + request.Quantity;
+            if (newQuantity > variant.StockQty)
+            {
+                return CommerceResult<CartDto>.Failure(409, $"Sản phẩm {variant.Product.Name} ({variant.Name}) chỉ còn {variant.StockQty} sản phẩm trong kho.");
+            }
+
+            if (existingItem is not null)
+            {
+                existingItem.Quantity = newQuantity;
+            }
+            else
+            {
+                _db.CartItems.Add(new CartItem
+                {
+                    CartId = cart.Id,
+                    ProductId = variant.ProductId,
+                    VariantId = variant.Id,
+                    Quantity = request.Quantity,
+                    CreatedAt = DateTime.UtcNow
+                });
+            }
+        }
+        else
+        {
+            var shareCode = request.ShareCode?.Trim();
+            var savedConfig = await _db.SavedConfigurations
+                .Include(s => s.Product)
+                .FirstOrDefaultAsync(s =>
+                    (request.SavedConfigId.HasValue && s.Id == request.SavedConfigId.Value) ||
+                    (!string.IsNullOrWhiteSpace(shareCode) && s.ShareCode.ToLower() == shareCode.ToLower()), ct);
+
+            if (savedConfig is null || savedConfig.Product.Status != ActiveStatus)
+            {
+                return CommerceResult<CartDto>.Failure(404, "Không tìm thấy cấu hình Custom 3D hợp lệ.");
+            }
+
+            var existingItem = cart.Items.FirstOrDefault(i => i.SavedConfigId == savedConfig.Id);
+            var newQuantity = (existingItem?.Quantity ?? 0) + request.Quantity;
+
+            var stockLimit = await ResolveCustomBuildStockAsync(savedConfig.SelectedComponentsJson, ct);
+            if (newQuantity > stockLimit)
+            {
+                return CommerceResult<CartDto>.Failure(409, $"Linh kiện cho bản build {savedConfig.ShareCode} chỉ đủ tối đa {stockLimit} bộ.");
+            }
+
+            if (existingItem is not null)
+            {
+                existingItem.Quantity = newQuantity;
+            }
+            else
+            {
+                _db.CartItems.Add(new CartItem
+                {
+                    CartId = cart.Id,
+                    ProductId = savedConfig.ProductId,
+                    SavedConfigId = savedConfig.Id,
+                    CustomSnapshotJson = savedConfig.SelectedComponentsJson,
+                    Quantity = request.Quantity,
+                    CreatedAt = DateTime.UtcNow
+                });
+            }
+        }
+
+        cart.UpdatedAt = DateTime.UtcNow;
+        await _db.SaveChangesAsync(ct);
+
+        var reloaded = await LoadCartAsync(userId, normalizedSession, asNoTracking: true, ct);
+        return CommerceResult<CartDto>.Success(200, await MapToCartDtoAsync(reloaded!, ct));
+    }
+
+    public async Task<CommerceResult<CartDto>> UpdateItemAsync(
+        Guid? userId,
+        string? sessionToken,
+        Guid itemId,
+        UpdateCartItemRequest request,
+        CancellationToken ct = default)
+    {
+        var normalizedSession = sessionToken?.Trim();
+        if (!userId.HasValue && string.IsNullOrWhiteSpace(normalizedSession))
+        {
+            return CommerceResult<CartDto>.Failure(400, "Thiếu thông tin người dùng hoặc X-Cart-Session.");
+        }
+
+        var cart = await LoadCartAsync(userId, normalizedSession, asNoTracking: false, ct);
+        var item = cart?.Items.FirstOrDefault(i => i.Id == itemId);
+        if (cart is null || item is null)
+        {
+            return CommerceResult<CartDto>.Failure(404, "Không tìm thấy sản phẩm trong giỏ hàng.");
+        }
+
+        if (request.Quantity <= 0)
+        {
+            cart.Items.Remove(item);
+            _db.CartItems.Remove(item);
+        }
+        else
+        {
+            if (item.VariantId.HasValue)
+            {
+                var stock = item.Variant?.StockQty ?? 0;
+                if (item.Variant is null || !item.Variant.IsActive || item.Product.Status != ActiveStatus)
+                {
+                    return CommerceResult<CartDto>.Failure(409, "Biến thể sản phẩm không còn khả dụng.");
+                }
+                if (request.Quantity > stock)
+                {
+                    return CommerceResult<CartDto>.Failure(409, $"Số lượng yêu cầu vượt quá tồn kho ({stock}).");
+                }
+            }
+            else if (item.SavedConfig is not null)
+            {
+                var stockLimit = await ResolveCustomBuildStockAsync(item.SavedConfig.SelectedComponentsJson, ct);
+                if (request.Quantity > stockLimit)
+                {
+                    return CommerceResult<CartDto>.Failure(409, $"Số lượng yêu cầu vượt quá tồn kho linh kiện ({stockLimit}).");
+                }
+            }
+
+            item.Quantity = request.Quantity;
+        }
+
+        cart.UpdatedAt = DateTime.UtcNow;
+        await _db.SaveChangesAsync(ct);
+
+        var reloaded = await LoadCartAsync(userId, normalizedSession, asNoTracking: true, ct);
+        return CommerceResult<CartDto>.Success(200, await MapToCartDtoAsync(reloaded!, ct));
+    }
+
+    public async Task<CommerceResult<bool>> RemoveItemAsync(
+        Guid? userId,
+        string? sessionToken,
+        Guid itemId,
+        CancellationToken ct = default)
+    {
+        var normalizedSession = sessionToken?.Trim();
+        if (!userId.HasValue && string.IsNullOrWhiteSpace(normalizedSession))
+        {
+            return CommerceResult<bool>.Failure(400, "Thiếu thông tin người dùng hoặc X-Cart-Session.");
+        }
+
+        var cart = await LoadCartAsync(userId, normalizedSession, asNoTracking: false, ct);
+        var item = cart?.Items.FirstOrDefault(i => i.Id == itemId);
+        if (cart is null || item is null)
+        {
+            return CommerceResult<bool>.Failure(404, "Không tìm thấy sản phẩm trong giỏ hàng.");
+        }
+
+        cart.Items.Remove(item);
+        _db.CartItems.Remove(item);
+        cart.UpdatedAt = DateTime.UtcNow;
+        await _db.SaveChangesAsync(ct);
+
+        return CommerceResult<bool>.Success(204, true);
+    }
+
+    public async Task<CommerceResult<CartDto>> MergeCartAsync(
+        Guid userId,
+        string? sessionToken,
+        CancellationToken ct = default)
+    {
+        var normalizedSession = sessionToken?.Trim();
+        if (string.IsNullOrWhiteSpace(normalizedSession))
+        {
+            return CommerceResult<CartDto>.Success(200, await GetCartAsync(userId, null, ct));
+        }
+
+        var guestCart = await _db.Carts
+            .Include(c => c.Items)
+                .ThenInclude(i => i.Variant)
+            .Include(c => c.Items)
+                .ThenInclude(i => i.SavedConfig)
+            .FirstOrDefaultAsync(c => c.UserId == null && c.SessionToken == normalizedSession, ct);
+
+        if (guestCart is null)
+        {
+            return CommerceResult<CartDto>.Success(200, await GetCartAsync(userId, null, ct));
+        }
+
+        var userCart = await LoadCartAsync(userId, null, asNoTracking: false, ct);
+        if (userCart is null)
+        {
+            userCart = new Cart
+            {
+                UserId = userId,
+                UpdatedAt = DateTime.UtcNow
+            };
+            _db.Carts.Add(userCart);
+        }
+
+        foreach (var guestItem in guestCart.Items.ToList())
+        {
+            var match = userCart.Items.FirstOrDefault(u =>
+                u.ProductId == guestItem.ProductId &&
+                u.VariantId == guestItem.VariantId &&
+                u.SavedConfigId == guestItem.SavedConfigId);
+
+            if (match is not null)
+            {
+                var mergedQty = match.Quantity + guestItem.Quantity;
+                if (guestItem.Variant is not null && mergedQty > guestItem.Variant.StockQty)
+                {
+                    mergedQty = Math.Max(1, guestItem.Variant.StockQty);
+                }
+                match.Quantity = mergedQty;
+            }
+            else
+            {
+                _db.CartItems.Add(new CartItem
+                {
+                    CartId = userCart.Id,
+                    ProductId = guestItem.ProductId,
+                    VariantId = guestItem.VariantId,
+                    SavedConfigId = guestItem.SavedConfigId,
+                    CustomSnapshotJson = guestItem.CustomSnapshotJson,
+                    Quantity = guestItem.Quantity,
+                    CreatedAt = DateTime.UtcNow
+                });
+            }
+        }
+
+        userCart.UpdatedAt = DateTime.UtcNow;
+        _db.Carts.Remove(guestCart);
+        await _db.SaveChangesAsync(ct);
+
+        var reloaded = await LoadCartAsync(userId, null, asNoTracking: true, ct);
+        return CommerceResult<CartDto>.Success(200, await MapToCartDtoAsync(reloaded!, ct));
+    }
+
+    private async Task<Cart?> LoadCartAsync(Guid? userId, string? sessionToken, bool asNoTracking, CancellationToken ct)
+    {
+        if (!userId.HasValue && string.IsNullOrWhiteSpace(sessionToken))
+        {
+            return null;
+        }
+
+        IQueryable<Cart> query = _db.Carts
+            .Include(c => c.Items)
+                .ThenInclude(i => i.Product)
+                    .ThenInclude(p => p.Images)
+            .Include(c => c.Items)
+                .ThenInclude(i => i.Variant)
+            .Include(c => c.Items)
+                .ThenInclude(i => i.SavedConfig);
+
+        if (asNoTracking)
+        {
+            query = query.AsNoTracking();
+        }
+
+        if (userId.HasValue)
+        {
+            return await query.FirstOrDefaultAsync(c => c.UserId == userId.Value, ct);
+        }
+
+        var normalizedSession = sessionToken!.Trim();
+        return await query.FirstOrDefaultAsync(c => c.UserId == null && c.SessionToken == normalizedSession, ct);
+    }
+
+    private async Task<CartDto> MapToCartDtoAsync(Cart cart, CancellationToken ct)
+    {
+        var itemDtos = new List<CartItemDto>(cart.Items.Count);
+
+        foreach (var item in cart.Items.OrderBy(i => i.CreatedAt))
+        {
+            var productImages = item.Product.Images
+                .OrderByDescending(img => img.IsPrimary)
+                .ThenBy(img => img.SortOrder)
+                .ToList();
+
+            var productPrimaryUrl = productImages.FirstOrDefault()?.Url;
+
+            if (item.SavedConfigId.HasValue && item.SavedConfig is not null)
+            {
+                var stock = await ResolveCustomBuildStockAsync(item.SavedConfig.SelectedComponentsJson, ct);
+                var unitPrice = item.SavedConfig.ComputedPrice;
+
+                itemDtos.Add(new CartItemDto
+                {
+                    Id = item.Id,
+                    ProductId = item.ProductId,
+                    ProductName = item.Product.Name,
+                    ProductSlug = item.Product.Slug,
+                    ItemType = "CUSTOM_3D",
+                    SavedConfigId = item.SavedConfigId,
+                    ShareCode = item.SavedConfig.ShareCode,
+                    SkuOrBuildCode = item.SavedConfig.ShareCode,
+                    CustomSnapshotJson = item.CustomSnapshotJson ?? item.SavedConfig.SelectedComponentsJson,
+                    PreviewImageUrl = item.SavedConfig.PreviewImageUrl ?? productPrimaryUrl,
+                    UnitPrice = unitPrice,
+                    Quantity = item.Quantity,
+                    LineTotal = unitPrice * item.Quantity,
+                    AvailableStock = stock
+                });
+            }
+            else if (item.Variant is not null)
+            {
+                var unitPrice = item.Variant.PriceOverride ?? item.Product.BasePrice;
+                var variantImageUrl = productImages.FirstOrDefault(img => img.VariantId == item.VariantId)?.Url ?? productPrimaryUrl;
+
+                itemDtos.Add(new CartItemDto
+                {
+                    Id = item.Id,
+                    ProductId = item.ProductId,
+                    ProductName = item.Product.Name,
+                    ProductSlug = item.Product.Slug,
+                    ItemType = "STANDARD",
+                    VariantId = item.VariantId,
+                    VariantName = item.Variant.Name,
+                    SkuOrBuildCode = item.Variant.Sku,
+                    PreviewImageUrl = variantImageUrl,
+                    UnitPrice = unitPrice,
+                    Quantity = item.Quantity,
+                    LineTotal = unitPrice * item.Quantity,
+                    AvailableStock = item.Variant.StockQty
+                });
+            }
+        }
+
+        return new CartDto
+        {
+            Id = cart.Id,
+            SessionToken = cart.SessionToken,
+            Items = itemDtos,
+            TotalQuantity = itemDtos.Sum(i => i.Quantity),
+            Subtotal = itemDtos.Sum(i => i.LineTotal),
+            UpdatedAt = cart.UpdatedAt
+        };
+    }
+
+    private async Task<int> ResolveCustomBuildStockAsync(string? selectedComponentsJson, CancellationToken ct)
+    {
+        var codes = ExtractComponentCodes(selectedComponentsJson);
+        if (codes.Count == 0)
+        {
+            return 99;
+        }
+
+        var components = await _db.CustomComponents
+            .AsNoTracking()
+            .Where(c => codes.Contains(c.Code))
+            .Select(c => new { c.IsActive, c.StockQty })
+            .ToListAsync(ct);
+
+        if (components.Count == 0)
+        {
+            return 99;
+        }
+
+        if (components.Any(c => !c.IsActive))
+        {
+            return 0;
+        }
+
+        return components.Min(c => c.StockQty);
+    }
+
+    public static List<string> ExtractComponentCodes(string? json)
+    {
+        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return [];
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(json);
+            CollectComponentStrings(doc.RootElement, result);
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+
+        return result.ToList();
+    }
+
+    private static void CollectComponentStrings(JsonElement element, HashSet<string> codes)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                foreach (var prop in element.EnumerateObject())
+                {
+                    if (prop.Name.Equals("engravingText", StringComparison.OrdinalIgnoreCase) ||
+                        prop.Name.Equals("text", StringComparison.OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
+                    CollectComponentStrings(prop.Value, codes);
+                }
+                break;
+
+            case JsonValueKind.Array:
+                foreach (var item in element.EnumerateArray())
+                {
+                    CollectComponentStrings(item, codes);
+                }
+                break;
+
+            case JsonValueKind.String:
+                var s = element.GetString()?.Trim();
+                if (!string.IsNullOrWhiteSpace(s))
+                {
+                    codes.Add(s);
+                }
+                break;
+        }
+    }
+}

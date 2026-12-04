@@ -1,0 +1,10 @@
+**/bin/
+**/obj/
+.vs/
+*.user
+**/appsettings.Development.json
+Gearvn.Tests/
+.git/
+.gitignore
+Dockerfile
+.dockerignore

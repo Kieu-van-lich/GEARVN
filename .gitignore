@@ -5,3 +5,24 @@ Desktop.ini
 *.log
 .vscode/
 
+# Node / Next.js
+node_modules/
+.next/
+out/
+.env
+.env.local
+.env.*.local
+
+# .NET / C#
+bin/
+obj/
+*.user
+*.suo
+.vs/
+appsettings.Production.json
+
+# Python / AI Service
+__pycache__/
+*.py[cod]
+.venv/
+venv/
