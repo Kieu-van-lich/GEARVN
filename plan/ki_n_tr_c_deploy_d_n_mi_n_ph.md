@@ -9,7 +9,7 @@ Tài liệu này tổng hợp danh sách các nền tảng hosting miễn phí, 
 | **Frontend** | Next.js | **Vercel** | Hỗ trợ SSR/App Router tối ưu, băng thông lớn, miễn phí SSL, tự động deploy qua GitHub. | Tài khoản GitHub / Email |
 | **Backend chính** | C# (ASP.NET Core Web API) | **Render** | **512MB RAM**, 0.1 vCPU. Deploy qua Docker. Tự động ngủ (sleep) sau 15 phút không có truy cập. | Tài khoản GitHub / Email |
 | **Database** | Microsoft SQL Server | **Somee.com** | **30MB Data** + 30MB Log + 100MB Backup. Hỗ trợ kết nối từ xa (Remote Connection). | Chỉ cần Email (Không cần thẻ) |
-| **AI / ML Service** | Python (FastAPI + ML/DL) | **Hugging Face Spaces** | **16GB RAM**, 2 vCPU (CPU Basic). Deploy qua Docker. Tự ngủ sau 48 giờ không có truy cập. | Chỉ cần Email (Không cần thẻ) |
+| **AI / ML Service** | Python (FastAPI + ML/DL) | **SnapDeploy (`snapdeploy.dev`)** *(thay Hugging Face Spaces)* | **512MB RAM**, 0.25 vCPU, 100 giờ chạy/tháng, tối đa 10 deploys/ngày. Deploy qua Docker, lắng nghe biến `PORT` động. Tự ngủ sau 15 phút không truy cập. | Tài khoản GitHub / Email (Không cần thẻ) |
 | **Xác thực (Auth)** | Google OAuth 2.0 + JWT | **Google Cloud Console** | Miễn phí không giới hạn lượt đăng nhập Google; Backend C# tự xác thực token và lưu User vào SQL Server. | Tài khoản Google (Gmail) |
 
 ---
@@ -53,11 +53,9 @@ Hệ thống được tách thành các dịch vụ độc lập (Microservices)
 * **Quy tắc duy trì gói miễn phí:** Database bắt buộc phải phát sinh ít nhất **1 câu lệnh truy vấn** trong vòng 30 ngày để không bị hệ thống tự động xóa.
 * **Tối ưu dung lượng (30MB):** Không lưu trực tiếp file ảnh/âm thanh dạng nhị phân (`VARBINARY`) vào SQL Server; chỉ lưu đường dẫn URL (ví dụ lưu URL ảnh đại diện Google `Picture` dạng chuỗi `NVARCHAR`).
 
-### E. Hugging Face Spaces (Python AI / ML Service)
-* **Chọn đúng phần cứng miễn phí:** Khi tạo Space mới, chọn SDK là **Docker** và giữ nguyên phần cứng mặc định là **`CPU basic (2 vCPU · 16 GB · Free)`** để không bị yêu cầu thẻ ngân hàng.
-* **Chỉ chạy Inference (Suy luận):** Huấn luyện mô hình (Training) trên máy cá nhân hoặc Google Colab, xuất trọng số ra file nhẹ (`.joblib`, `.onnx`, `.pt`) rồi mới đưa vào container Docker.
-* **Tối ưu dung lượng Docker Image:**
-  * Sử dụng base image gọn nhẹ như `python:3.10-slim`.
-  * Nếu dùng PyTorch, cài đặt bản **CPU-only** (`--extra-index-url https://download.pytorch.org/whl/cpu`) để giảm ~2.5GB thư viện GPU không dùng tới.
-* **Quản lý bộ nhớ (RAM):** Nạp mô hình AI vào biến toàn cục ngay khi FastAPI khởi động (`lifespan`), tuyệt đối không nạp lại mô hình bên trong từng API request.
-* **Bảo mật kết nối:** Thiết lập một `API_KEY` bí mật trong phần *Variables and secrets* của Space và kiểm tra header này ở FastAPI để đảm bảo chỉ có Backend C# của bạn mới được phép gọi vào mô hình AI.
+### E. SnapDeploy (Python AI / ML Service — thay cho Hugging Face Spaces)
+* **Vì sao chuyển sang SnapDeploy:** Hugging Face Spaces hiện khóa tạo mới Docker/Gradio Space trên gói Free (yêu cầu PRO), chỉ cho tạo Static Space. SnapDeploy cung cấp gói Free không cần thẻ với Docker container 512MB RAM / 0.25 vCPU, 100 giờ/tháng và hỗ trợ tự động deploy từ GitHub.
+* **Ép dung lượng RAM dưới 512MB:**
+  * Loại bỏ `uvicorn[standard]`, `joblib` và tách `httpx` test dependency sang `requirements-dev.txt`.
+  * Khóa `--workers 1`, `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1`, `MKL_NUM_THREADS=1`, `MALLOC_ARENA_MAX=2` và bind động `--port ${PORT:-7860}`.
+* **Quản lý bộ nhớ & fallback:** Nạp mô hình TF-IDF vào biến toàn cục ngay khi FastAPI khởi động (`lifespan`), kết hợp bảo mật header `X-API-Key` (`AI_API_KEY`) và cơ chế fallback sang `MockAiAdvisorService` ở Backend C# nếu AI container đang cold start > 20s.
