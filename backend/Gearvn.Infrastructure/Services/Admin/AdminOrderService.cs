@@ -123,50 +123,65 @@ public class AdminOrderService : IAdminOrderService
 
         try
         {
-            await using var tx = isRelational ? await _db.Database.BeginTransactionAsync(ct) : null;
-
-            var order = await _db.Orders
-                .Include(o => o.Items)
-                .FirstOrDefaultAsync(o => o.Id == orderId, ct);
-
-            if (order is null)
+            async Task<CommerceResult<AdminOrderDetailDto>> ExecuteUpdateAsync()
             {
-                return CommerceResult<AdminOrderDetailDto>.Failure(404, "Không tìm thấy đơn hàng.");
+                await using var tx = isRelational ? await _db.Database.BeginTransactionAsync(ct) : null;
+
+                var order = await _db.Orders
+                    .Include(o => o.Items)
+                    .FirstOrDefaultAsync(o => o.Id == orderId, ct);
+
+                if (order is null)
+                {
+                    return CommerceResult<AdminOrderDetailDto>.Failure(404, "Không tìm thấy đơn hàng.");
+                }
+
+                var fromStatus = order.OrderStatus.ToUpperInvariant();
+                if (!AllowedTransitions.TryGetValue(fromStatus, out var allowedNext) || !allowedNext.Contains(toStatus))
+                {
+                    return CommerceResult<AdminOrderDetailDto>.Failure(
+                        400,
+                        $"Không thể chuyển trạng thái đơn hàng từ '{fromStatus}' sang '{toStatus}'.");
+                }
+
+                if (toStatus is "CANCELLED" or "RETURNED")
+                {
+                    await RestoreInventoryAndVoucherAsync(order, isRelational, ct);
+                }
+
+                order.OrderStatus = toStatus;
+                _db.OrderStatusHistories.Add(new OrderStatusHistory
+                {
+                    OrderId = order.Id,
+                    FromStatus = fromStatus,
+                    ToStatus = toStatus,
+                    ChangedBy = changedBy,
+                    Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim(),
+                    CreatedAt = DateTime.UtcNow
+                });
+
+                await _db.SaveChangesAsync(ct);
+
+                if (tx is not null)
+                {
+                    await tx.CommitAsync(ct);
+                }
+
+                var updated = await GetOrderByIdAsync(order.Id, ct);
+                return CommerceResult<AdminOrderDetailDto>.Success(200, updated!);
             }
 
-            var fromStatus = order.OrderStatus.ToUpperInvariant();
-            if (!AllowedTransitions.TryGetValue(fromStatus, out var allowedNext) || !allowedNext.Contains(toStatus))
+            if (isRelational)
             {
-                return CommerceResult<AdminOrderDetailDto>.Failure(
-                    400,
-                    $"Không thể chuyển trạng thái đơn hàng từ '{fromStatus}' sang '{toStatus}'.");
+                var strategy = _db.Database.CreateExecutionStrategy();
+                return await strategy.ExecuteAsync(async () =>
+                {
+                    _db.ChangeTracker.Clear();
+                    return await ExecuteUpdateAsync();
+                });
             }
 
-            if (toStatus is "CANCELLED" or "RETURNED")
-            {
-                await RestoreInventoryAndVoucherAsync(order, isRelational, ct);
-            }
-
-            order.OrderStatus = toStatus;
-            _db.OrderStatusHistories.Add(new OrderStatusHistory
-            {
-                OrderId = order.Id,
-                FromStatus = fromStatus,
-                ToStatus = toStatus,
-                ChangedBy = changedBy,
-                Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim(),
-                CreatedAt = DateTime.UtcNow
-            });
-
-            await _db.SaveChangesAsync(ct);
-
-            if (tx is not null)
-            {
-                await tx.CommitAsync(ct);
-            }
-
-            var updated = await GetOrderByIdAsync(order.Id, ct);
-            return CommerceResult<AdminOrderDetailDto>.Success(200, updated!);
+            return await ExecuteUpdateAsync();
         }
         finally
         {

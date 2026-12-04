@@ -69,13 +69,30 @@ public class OrderService : IOrderService
 
         try
         {
+            if (isRelational)
+            {
+                var strategy = _db.Database.CreateExecutionStrategy();
+                return await strategy.ExecuteAsync(async () =>
+                {
+                    _db.ChangeTracker.Clear();
+                    return await ExecuteCreateOrderInternalAsync(
+                        userId,
+                        guestEmail,
+                        effectiveSession,
+                        paymentMethod,
+                        request,
+                        isRelational: true,
+                        ct);
+                });
+            }
+
             return await ExecuteCreateOrderInternalAsync(
                 userId,
                 guestEmail,
                 effectiveSession,
                 paymentMethod,
                 request,
-                isRelational,
+                isRelational: false,
                 ct);
         }
         finally

@@ -147,78 +147,93 @@ public class BookingService : IBookingService
 
         try
         {
-            await using var tx = isRelational
-                ? await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct)
-                : null;
+            async Task<BookingOperationResult<BookingDto>> ExecuteCreateBookingAsync()
+            {
+                await using var tx = isRelational
+                    ? await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct)
+                    : null;
+
+                if (isRelational)
+                {
+                    await _db.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT Id FROM ExperienceStations WITH (UPDLOCK, HOLDLOCK) WHERE Id = {station.Id}",
+                        ct);
+                }
+
+                var slots = await BuildAvailabilitySlotsAsync(station, station.Showroom, request.BookingDate, excludeBookingId: null, ct);
+                var targetSlot = slots.FirstOrDefault(s => s.TimeSlot == normalizedTimeSlot);
+
+                if (targetSlot is null || targetSlot.IsBlocked || targetSlot.AvailableSpots <= 0)
+                {
+                    if (tx is not null)
+                    {
+                        await tx.RollbackAsync(ct);
+                    }
+
+                    var suggested = BuildSuggestedSlots(slots, request.BookingDate, slotTime);
+                    var errorMessage = targetSlot?.IsBlocked == true
+                        ? $"Khung giờ {normalizedTimeSlot} tạm khóa bảo trì: {targetSlot.BlockReason ?? "Showroom bảo trì"}."
+                        : $"Khung giờ {normalizedTimeSlot} đã hết chỗ. Vui lòng chọn khung giờ khác.";
+
+                    return BookingOperationResult<BookingDto>.Failure(409, errorMessage, suggested);
+                }
+
+                var nowUtc = DateTime.UtcNow;
+                var bookingCode = await GenerateUniqueBookingCodeAsync(request.BookingDate, ct);
+                var qrToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
+
+                var booking = new ExperienceBooking
+                {
+                    BookingCode = bookingCode,
+                    UserId = userId,
+                    ShowroomId = station.ShowroomId,
+                    StationId = station.Id,
+                    BookingDate = request.BookingDate,
+                    TimeSlot = normalizedTimeSlot,
+                    GuestName = request.GuestName.Trim(),
+                    GuestPhone = request.GuestPhone.Trim(),
+                    GuestEmail = string.IsNullOrWhiteSpace(request.GuestEmail) ? null : request.GuestEmail.Trim().ToLowerInvariant(),
+                    SetupNotes = string.IsNullOrWhiteSpace(request.SetupNotes) ? null : request.SetupNotes.Trim(),
+                    Status = "CONFIRMED",
+                    QrToken = qrToken,
+                    CreatedAt = nowUtc
+                };
+
+                foreach (var resolved in itemsResult.Items!)
+                {
+                    booking.Items.Add(new BookingItem
+                    {
+                        Booking = booking,
+                        ProductId = resolved.ProductId,
+                        VariantId = resolved.VariantId,
+                        SavedConfigId = resolved.SavedConfigId,
+                        PreparedChecked = false
+                    });
+                }
+
+                _db.ExperienceBookings.Add(booking);
+                await _db.SaveChangesAsync(ct);
+
+                if (tx is not null)
+                {
+                    await tx.CommitAsync(ct);
+                }
+
+                var createdDto = await LoadBookingDtoByIdAsync(booking.Id, ct);
+                return BookingOperationResult<BookingDto>.Success(201, createdDto!);
+            }
 
             if (isRelational)
             {
-                await _db.Database.ExecuteSqlInterpolatedAsync(
-                    $"SELECT Id FROM ExperienceStations WITH (UPDLOCK, HOLDLOCK) WHERE Id = {station.Id}",
-                    ct);
-            }
-
-            var slots = await BuildAvailabilitySlotsAsync(station, station.Showroom, request.BookingDate, excludeBookingId: null, ct);
-            var targetSlot = slots.FirstOrDefault(s => s.TimeSlot == normalizedTimeSlot);
-
-            if (targetSlot is null || targetSlot.IsBlocked || targetSlot.AvailableSpots <= 0)
-            {
-                if (tx is not null)
+                var strategy = _db.Database.CreateExecutionStrategy();
+                return await strategy.ExecuteAsync(async () =>
                 {
-                    await tx.RollbackAsync(ct);
-                }
-
-                var suggested = BuildSuggestedSlots(slots, request.BookingDate, slotTime);
-                var errorMessage = targetSlot?.IsBlocked == true
-                    ? $"Khung giờ {normalizedTimeSlot} tạm khóa bảo trì: {targetSlot.BlockReason ?? "Showroom bảo trì"}."
-                    : $"Khung giờ {normalizedTimeSlot} đã hết chỗ. Vui lòng chọn khung giờ khác.";
-
-                return BookingOperationResult<BookingDto>.Failure(409, errorMessage, suggested);
-            }
-
-            var nowUtc = DateTime.UtcNow;
-            var bookingCode = await GenerateUniqueBookingCodeAsync(request.BookingDate, ct);
-            var qrToken = Convert.ToHexString(RandomNumberGenerator.GetBytes(16)).ToLowerInvariant();
-
-            var booking = new ExperienceBooking
-            {
-                BookingCode = bookingCode,
-                UserId = userId,
-                ShowroomId = station.ShowroomId,
-                StationId = station.Id,
-                BookingDate = request.BookingDate,
-                TimeSlot = normalizedTimeSlot,
-                GuestName = request.GuestName.Trim(),
-                GuestPhone = request.GuestPhone.Trim(),
-                GuestEmail = string.IsNullOrWhiteSpace(request.GuestEmail) ? null : request.GuestEmail.Trim().ToLowerInvariant(),
-                SetupNotes = string.IsNullOrWhiteSpace(request.SetupNotes) ? null : request.SetupNotes.Trim(),
-                Status = "CONFIRMED",
-                QrToken = qrToken,
-                CreatedAt = nowUtc
-            };
-
-            foreach (var resolved in itemsResult.Items!)
-            {
-                booking.Items.Add(new BookingItem
-                {
-                    Booking = booking,
-                    ProductId = resolved.ProductId,
-                    VariantId = resolved.VariantId,
-                    SavedConfigId = resolved.SavedConfigId,
-                    PreparedChecked = false
+                    _db.ChangeTracker.Clear();
+                    return await ExecuteCreateBookingAsync();
                 });
             }
 
-            _db.ExperienceBookings.Add(booking);
-            await _db.SaveChangesAsync(ct);
-
-            if (tx is not null)
-            {
-                await tx.CommitAsync(ct);
-            }
-
-            var createdDto = await LoadBookingDtoByIdAsync(booking.Id, ct);
-            return BookingOperationResult<BookingDto>.Success(201, createdDto!);
+            return await ExecuteCreateBookingAsync();
         }
         finally
         {
@@ -310,99 +325,114 @@ public class BookingService : IBookingService
 
         try
         {
-            await using var tx = isRelational
-                ? await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct)
-                : null;
-
-            var booking = await _db.ExperienceBookings
-                .Include(b => b.Showroom)
-                .Include(b => b.Station)
-                .FirstOrDefaultAsync(b => b.BookingCode.ToUpper() == normalizedCode, ct);
-
-            if (booking is null)
+            async Task<BookingOperationResult<BookingDto>> ExecuteRescheduleAsync()
             {
-                return BookingOperationResult<BookingDto>.Failure(404, "Không tìm thấy lịch hẹn.");
-            }
+                await using var tx = isRelational
+                    ? await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct)
+                    : null;
 
-            if (!CanAccessBooking(booking, userId, userRole, request.GuestPhone, request.GuestEmail))
-            {
-                return BookingOperationResult<BookingDto>.Failure(403, "Bạn không có quyền thay đổi lịch hẹn này.");
-            }
+                var booking = await _db.ExperienceBookings
+                    .Include(b => b.Showroom)
+                    .Include(b => b.Station)
+                    .FirstOrDefaultAsync(b => b.BookingCode.ToUpper() == normalizedCode, ct);
 
-            if (booking.Status is not ("PENDING" or "CONFIRMED"))
-            {
-                return BookingOperationResult<BookingDto>.Failure(400, $"Không thể đổi giờ lịch hẹn đang ở trạng thái {booking.Status}.");
-            }
-
-            if (!isPrivileged && IsWithinMinimumLeadWindow(booking.BookingDate, booking.TimeSlot))
-            {
-                return BookingOperationResult<BookingDto>.Failure(400, "Khách hàng chỉ được đổi giờ trước thời điểm hẹn tối thiểu 2 tiếng.");
-            }
-
-            var targetStation = booking.Station;
-            if (request.StationId.HasValue && request.StationId.Value != booking.StationId)
-            {
-                var foundStation = await _db.ExperienceStations
-                    .FirstOrDefaultAsync(st => st.Id == request.StationId.Value && st.IsActive && st.ShowroomId == booking.ShowroomId, ct);
-                if (foundStation is null)
+                if (booking is null)
                 {
-                    return BookingOperationResult<BookingDto>.Failure(404, "Khu vực trải nghiệm mới không hợp lệ hoặc không thuộc cùng showroom.");
+                    return BookingOperationResult<BookingDto>.Failure(404, "Không tìm thấy lịch hẹn.");
                 }
-                targetStation = foundStation;
-            }
 
-            var dateTimeError = ValidateBookingDateAndSlot(
-                booking.Showroom,
-                request.BookingDate,
-                request.TimeSlot,
-                out var normalizedSlot,
-                out var slotTime);
-            if (dateTimeError is not null)
-            {
-                return BookingOperationResult<BookingDto>.Failure(400, dateTimeError);
+                if (!CanAccessBooking(booking, userId, userRole, request.GuestPhone, request.GuestEmail))
+                {
+                    return BookingOperationResult<BookingDto>.Failure(403, "Bạn không có quyền thay đổi lịch hẹn này.");
+                }
+
+                if (booking.Status is not ("PENDING" or "CONFIRMED"))
+                {
+                    return BookingOperationResult<BookingDto>.Failure(400, $"Không thể đổi giờ lịch hẹn đang ở trạng thái {booking.Status}.");
+                }
+
+                if (!isPrivileged && IsWithinMinimumLeadWindow(booking.BookingDate, booking.TimeSlot))
+                {
+                    return BookingOperationResult<BookingDto>.Failure(400, "Khách hàng chỉ được đổi giờ trước thời điểm hẹn tối thiểu 2 tiếng.");
+                }
+
+                var targetStation = booking.Station;
+                if (request.StationId.HasValue && request.StationId.Value != booking.StationId)
+                {
+                    var foundStation = await _db.ExperienceStations
+                        .FirstOrDefaultAsync(st => st.Id == request.StationId.Value && st.IsActive && st.ShowroomId == booking.ShowroomId, ct);
+                    if (foundStation is null)
+                    {
+                        return BookingOperationResult<BookingDto>.Failure(404, "Khu vực trải nghiệm mới không hợp lệ hoặc không thuộc cùng showroom.");
+                    }
+                    targetStation = foundStation;
+                }
+
+                var dateTimeError = ValidateBookingDateAndSlot(
+                    booking.Showroom,
+                    request.BookingDate,
+                    request.TimeSlot,
+                    out var normalizedSlot,
+                    out var slotTime);
+                if (dateTimeError is not null)
+                {
+                    return BookingOperationResult<BookingDto>.Failure(400, dateTimeError);
+                }
+
+                if (isRelational)
+                {
+                    await _db.Database.ExecuteSqlInterpolatedAsync(
+                        $"SELECT Id FROM ExperienceStations WITH (UPDLOCK, HOLDLOCK) WHERE Id = {targetStation.Id}",
+                        ct);
+                }
+
+                var slots = await BuildAvailabilitySlotsAsync(
+                    targetStation,
+                    booking.Showroom,
+                    request.BookingDate,
+                    excludeBookingId: booking.Id,
+                    ct);
+
+                var targetSlot = slots.FirstOrDefault(s => s.TimeSlot == normalizedSlot);
+                if (targetSlot is null || targetSlot.IsBlocked || targetSlot.AvailableSpots <= 0)
+                {
+                    if (tx is not null)
+                    {
+                        await tx.RollbackAsync(ct);
+                    }
+
+                    var suggested = BuildSuggestedSlots(slots, request.BookingDate, slotTime);
+                    return BookingOperationResult<BookingDto>.Failure(
+                        409,
+                        $"Khung giờ mới {normalizedSlot} đã hết chỗ hoặc đang bảo trì.",
+                        suggested);
+                }
+
+                booking.StationId = targetStation.Id;
+                booking.BookingDate = request.BookingDate;
+                booking.TimeSlot = normalizedSlot;
+                await _db.SaveChangesAsync(ct);
+
+                if (tx is not null)
+                {
+                    await tx.CommitAsync(ct);
+                }
+
+                var updatedDto = await LoadBookingDtoByIdAsync(booking.Id, ct);
+                return BookingOperationResult<BookingDto>.Success(200, updatedDto!);
             }
 
             if (isRelational)
             {
-                await _db.Database.ExecuteSqlInterpolatedAsync(
-                    $"SELECT Id FROM ExperienceStations WITH (UPDLOCK, HOLDLOCK) WHERE Id = {targetStation.Id}",
-                    ct);
-            }
-
-            var slots = await BuildAvailabilitySlotsAsync(
-                targetStation,
-                booking.Showroom,
-                request.BookingDate,
-                excludeBookingId: booking.Id,
-                ct);
-
-            var targetSlot = slots.FirstOrDefault(s => s.TimeSlot == normalizedSlot);
-            if (targetSlot is null || targetSlot.IsBlocked || targetSlot.AvailableSpots <= 0)
-            {
-                if (tx is not null)
+                var strategy = _db.Database.CreateExecutionStrategy();
+                return await strategy.ExecuteAsync(async () =>
                 {
-                    await tx.RollbackAsync(ct);
-                }
-
-                var suggested = BuildSuggestedSlots(slots, request.BookingDate, slotTime);
-                return BookingOperationResult<BookingDto>.Failure(
-                    409,
-                    $"Khung giờ mới {normalizedSlot} đã hết chỗ hoặc đang bảo trì.",
-                    suggested);
+                    _db.ChangeTracker.Clear();
+                    return await ExecuteRescheduleAsync();
+                });
             }
 
-            booking.StationId = targetStation.Id;
-            booking.BookingDate = request.BookingDate;
-            booking.TimeSlot = normalizedSlot;
-            await _db.SaveChangesAsync(ct);
-
-            if (tx is not null)
-            {
-                await tx.CommitAsync(ct);
-            }
-
-            var updatedDto = await LoadBookingDtoByIdAsync(booking.Id, ct);
-            return BookingOperationResult<BookingDto>.Success(200, updatedDto!);
+            return await ExecuteRescheduleAsync();
         }
         finally
         {
