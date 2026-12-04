@@ -170,7 +170,7 @@ public static class GearvnDbSeeder
                 "ban-phim-co",
                 "GEARVN K-75 CNC Custom",
                 "GEARVN Atelier",
-                4_290_000L,
+                1_072_500L,
                 true,
                 true,
                 "KEYBOARD_75",
@@ -184,7 +184,7 @@ public static class GearvnDbSeeder
                 "tai-nghe",
                 "GEARVN ARC-01 Titanium",
                 "GEARVN Acoustic",
-                21_900_000L,
+                2_190_000L,
                 true,
                 true,
                 "HEADPHONE_ARC",
@@ -198,7 +198,7 @@ public static class GearvnDbSeeder
                 "chuot-gaming",
                 "GEARVN M1 Pro 8K",
                 "GEARVN Esports",
-                2_690_000L,
+                672_500L,
                 true,
                 true,
                 "MOUSE_PRO",
@@ -212,7 +212,7 @@ public static class GearvnDbSeeder
                 "ban-phim-co",
                 "GEARVN K-65 Hall Effect",
                 "GEARVN Esports",
-                3_490_000L,
+                872_500L,
                 true,
                 true,
                 "KEYBOARD_65",
@@ -226,7 +226,7 @@ public static class GearvnDbSeeder
                 "chuot-gaming",
                 "GEARVN M2 Ergo Pro",
                 "GEARVN Esports",
-                2_390_000L,
+                597_500L,
                 false,
                 true,
                 "NONE",
@@ -240,7 +240,7 @@ public static class GearvnDbSeeder
                 "tai-nghe",
                 "GEARVN Studio Planar Closed",
                 "GEARVN Acoustic",
-                6_490_000L,
+                649_000L,
                 false,
                 true,
                 "NONE",
@@ -254,7 +254,7 @@ public static class GearvnDbSeeder
                 "lot-chuot",
                 "Lót chuột GEARVN Obsidian Control XL",
                 "GEARVN Surface",
-                690_000L,
+                69_000L,
                 false,
                 true,
                 "NONE",
@@ -282,7 +282,7 @@ public static class GearvnDbSeeder
                 "gia-do-laptop",
                 "Giá đỡ Laptop GEARVN Monolith CNC",
                 "GEARVN Workspace",
-                1_290_000L,
+                129_000L,
                 false,
                 false,
                 "NONE",
@@ -296,7 +296,7 @@ public static class GearvnDbSeeder
                 "gia-do-laptop",
                 "Giá đỡ Laptop GEARVN Slim Fold",
                 "GEARVN Workspace",
-                590_000L,
+                59_000L,
                 false,
                 false,
                 "NONE",
@@ -314,11 +314,13 @@ public static class GearvnDbSeeder
         {
             if (bySlug.TryGetValue(item.Slug, out var existingProduct))
             {
-                if (existingProduct.IsCustomizable3D != item.IsCustomizable3D ||
+                if (existingProduct.BasePrice != item.BasePrice ||
+                    existingProduct.IsCustomizable3D != item.IsCustomizable3D ||
                     existingProduct.IsExperienceable != item.IsExperienceable ||
                     !string.Equals(existingProduct.Model3DType, item.Model3DType, StringComparison.Ordinal) ||
                     !string.Equals(existingProduct.Model3DUrl, item.Model3DUrl, StringComparison.Ordinal))
                 {
+                    existingProduct.BasePrice = item.BasePrice;
                     existingProduct.IsCustomizable3D = item.IsCustomizable3D;
                     existingProduct.IsExperienceable = item.IsExperienceable;
                     existingProduct.Model3DType = item.Model3DType;
@@ -366,9 +368,8 @@ public static class GearvnDbSeeder
         ILogger logger,
         CancellationToken ct)
     {
-        var existingSkus = new HashSet<string>(
-            await db.ProductVariants.Select(v => v.Sku).ToListAsync(ct),
-            StringComparer.OrdinalIgnoreCase);
+        var existingVariants = (await db.ProductVariants.ToListAsync(ct))
+            .ToDictionary(v => v.Sku, StringComparer.OrdinalIgnoreCase);
 
         var variantDefs = new (
             string ProductSlug,
@@ -381,48 +382,54 @@ public static class GearvnDbSeeder
             int StockQty,
             string PbrConfigJson)[]
         {
-            ("gearvn-k75-pro", "GVN-K75-OBS", "k75-obsidian", "Obsidian Vermilion", "#2B2B30", "#D84A2E", 4_290_000L, 14, """{"metalness":0.88,"roughness":0.30}"""),
-            ("gearvn-k75-pro", "GVN-K75-TIT", "k75-titanium", "Raw Titanium Silver", "#B4B4AE", "#C89B6E", 4_590_000L, 8, """{"metalness":0.94,"roughness":0.24}"""),
-            ("gearvn-k75-pro", "GVN-K75-EWH", "k75-ewhite", "Alabaster E-White", "#EAE6DD", "#22242A", 4_490_000L, 5, """{"metalness":0.12,"roughness":0.42}"""),
+            ("gearvn-k75-pro", "GVN-K75-OBS", "k75-obsidian", "Obsidian Vermilion", "#2B2B30", "#D84A2E", 1_072_500L, 14, """{"metalness":0.88,"roughness":0.30}"""),
+            ("gearvn-k75-pro", "GVN-K75-TIT", "k75-titanium", "Raw Titanium Silver", "#B4B4AE", "#C89B6E", 1_147_500L, 8, """{"metalness":0.94,"roughness":0.24}"""),
+            ("gearvn-k75-pro", "GVN-K75-EWH", "k75-ewhite", "Alabaster E-White", "#EAE6DD", "#22242A", 1_122_500L, 5, """{"metalness":0.12,"roughness":0.42}"""),
 
-            ("gearvn-arc-01", "GVN-ARC01-OBS", "obsidian-vermilion", "Obsidian Vermilion", "#4E4C49", "#C9522B", 21_900_000L, 6, """{"metalness":0.90,"roughness":0.25}"""),
-            ("gearvn-arc-01", "GVN-ARC01-RAW", "raw-titanium", "Raw Titanium", "#B8B7B2", "#C89B6E", 22_400_000L, 4, """{"metalness":0.94,"roughness":0.23}"""),
-            ("gearvn-arc-01", "GVN-ARC01-COB", "cobalt-nocturne", "Cobalt Nocturne", "#23252A", "#4D82B8", 21_900_000L, 9, """{"metalness":0.87,"roughness":0.33}"""),
-            ("gearvn-arc-01", "GVN-ARC01-SAG", "sage-mineral", "Sage Mineral", "#6E7B71", "#B5835A", 22_900_000L, 3, """{"metalness":0.88,"roughness":0.28}"""),
+            ("gearvn-arc-01", "GVN-ARC01-OBS", "obsidian-vermilion", "Obsidian Vermilion", "#4E4C49", "#C9522B", 2_190_000L, 6, """{"metalness":0.90,"roughness":0.25}"""),
+            ("gearvn-arc-01", "GVN-ARC01-RAW", "raw-titanium", "Raw Titanium", "#B8B7B2", "#C89B6E", 2_240_000L, 4, """{"metalness":0.94,"roughness":0.23}"""),
+            ("gearvn-arc-01", "GVN-ARC01-COB", "cobalt-nocturne", "Cobalt Nocturne", "#23252A", "#4D82B8", 2_190_000L, 9, """{"metalness":0.87,"roughness":0.33}"""),
+            ("gearvn-arc-01", "GVN-ARC01-SAG", "sage-mineral", "Sage Mineral", "#6E7B71", "#B5835A", 2_290_000L, 3, """{"metalness":0.88,"roughness":0.28}"""),
 
-            ("gearvn-m1-pro", "GVN-M1P-CAR", "m1-carbon", "Carbon Vermilion", "#1E1F24", "#D84A2E", 2_690_000L, 22, """{"metalness":0.38,"roughness":0.36}"""),
-            ("gearvn-m1-pro", "GVN-M1P-CHK", "m1-chalk", "Chalk White", "#ECE8DF", "#D84A2E", 2_790_000L, 12, """{"metalness":0.08,"roughness":0.38}"""),
-            ("gearvn-m1-pro", "GVN-M1P-COB", "m1-cobalt", "Nocturne Blue", "#253346", "#4D82B8", 2_690_000L, 15, """{"metalness":0.35,"roughness":0.34}"""),
+            ("gearvn-m1-pro", "GVN-M1P-CAR", "m1-carbon", "Carbon Vermilion", "#1E1F24", "#D84A2E", 672_500L, 22, """{"metalness":0.38,"roughness":0.36}"""),
+            ("gearvn-m1-pro", "GVN-M1P-CHK", "m1-chalk", "Chalk White", "#ECE8DF", "#D84A2E", 697_500L, 12, """{"metalness":0.08,"roughness":0.38}"""),
+            ("gearvn-m1-pro", "GVN-M1P-COB", "m1-cobalt", "Nocturne Blue", "#253346", "#4D82B8", 672_500L, 15, """{"metalness":0.35,"roughness":0.34}"""),
 
-            ("gearvn-k65-he", "GVN-K65-STL", "k65-stealth", "Stealth Carbon", "#1A1B1F", "#EA5A3D", 3_490_000L, 18, """{"metalness":0.84,"roughness":0.30}"""),
-            ("gearvn-k65-he", "GVN-K65-FRS", "k65-frost", "Frost Titanium", "#9EA2A8", "#4D82B8", 3_690_000L, 7, """{"metalness":0.90,"roughness":0.26}"""),
+            ("gearvn-k65-he", "GVN-K65-STL", "k65-stealth", "Stealth Carbon", "#1A1B1F", "#EA5A3D", 872_500L, 18, """{"metalness":0.84,"roughness":0.30}"""),
+            ("gearvn-k65-he", "GVN-K65-FRS", "k65-frost", "Frost Titanium", "#9EA2A8", "#4D82B8", 922_500L, 7, """{"metalness":0.90,"roughness":0.26}"""),
 
-            ("gearvn-m2-ergo", "GVN-M2E-SLT", "m2-slate", "Matte Slate", "#2A2C32", "#C89B6E", 2_390_000L, 16, """{"metalness":0.28,"roughness":0.36}"""),
-            ("gearvn-m2-ergo", "GVN-M2E-SAG", "m2-sage", "Sage Mineral", "#5F6D63", "#B5835A", 2_490_000L, 6, """{"metalness":0.28,"roughness":0.36}"""),
+            ("gearvn-m2-ergo", "GVN-M2E-SLT", "m2-slate", "Matte Slate", "#2A2C32", "#C89B6E", 597_500L, 16, """{"metalness":0.28,"roughness":0.36}"""),
+            ("gearvn-m2-ergo", "GVN-M2E-SAG", "m2-sage", "Sage Mineral", "#5F6D63", "#B5835A", 622_500L, 6, """{"metalness":0.28,"roughness":0.36}"""),
 
-            ("gearvn-arc-studio", "GVN-ARCST-GRF", "st-dark", "Anodized Graphite", "#202227", "#D84A2E", 6_490_000L, 11, """{"metalness":0.82,"roughness":0.32}"""),
+            ("gearvn-arc-studio", "GVN-ARCST-GRF", "st-dark", "Anodized Graphite", "#202227", "#D84A2E", 649_000L, 11, """{"metalness":0.82,"roughness":0.32}"""),
 
-            ("gearvn-pad-obsidian", "GVN-PADOBS-BLK", "pad-black", "Obsidian Đen", "#17171B", "#D84A2E", 690_000L, 40, """{"surface":"poron-control"}"""),
-            ("gearvn-pad-obsidian", "GVN-PADOBS-RED", "pad-vermilion", "Signal Red", "#7A271B", "#D84A2E", 740_000L, 19, """{"surface":"poron-control"}"""),
+            ("gearvn-pad-obsidian", "GVN-PADOBS-BLK", "pad-black", "Obsidian Đen", "#17171B", "#D84A2E", 69_000L, 40, """{"surface":"poron-control"}"""),
+            ("gearvn-pad-obsidian", "GVN-PADOBS-RED", "pad-vermilion", "Signal Red", "#7A271B", "#D84A2E", 74_000L, 19, """{"surface":"poron-control"}"""),
 
             ("gearvn-pad-speed", "GVN-PADGLS-OBS", "glass-obsidian", "Smoked Black Glass", "#141519", "#4D82B8", 1_890_000L, 14, """{"surface":"aluminosilicate-glass"}"""),
             ("gearvn-pad-speed", "GVN-PADGLS-ALB", "glass-alabaster", "Frosted Alabaster", "#DAD6CC", "#D84A2E", 1_990_000L, 9, """{"surface":"aluminosilicate-glass"}"""),
 
-            ("gearvn-stand-cnc", "GVN-STDCNC-OBS", "stand-space", "Space Obsidian", "#2B2D33", "#D84A2E", 1_290_000L, 25, """{"metalness":0.85,"roughness":0.28}"""),
-            ("gearvn-stand-cnc", "GVN-STDCNC-SLV", "stand-silver", "Raw Silver", "#BFC1C4", "#C89B6E", 1_290_000L, 20, """{"metalness":0.92,"roughness":0.22}"""),
+            ("gearvn-stand-cnc", "GVN-STDCNC-OBS", "stand-space", "Space Obsidian", "#2B2D33", "#D84A2E", 129_000L, 25, """{"metalness":0.85,"roughness":0.28}"""),
+            ("gearvn-stand-cnc", "GVN-STDCNC-SLV", "stand-silver", "Raw Silver", "#BFC1C4", "#C89B6E", 129_000L, 20, """{"metalness":0.92,"roughness":0.22}"""),
 
-            ("gearvn-stand-fold", "GVN-STDFLD-GRF", "fold-dark", "Matte Graphite", "#34363C", "#9E9A91", 590_000L, 34, """{"metalness":0.78,"roughness":0.35}""")
+            ("gearvn-stand-fold", "GVN-STDFLD-GRF", "fold-dark", "Matte Graphite", "#34363C", "#9E9A91", 59_000L, 34, """{"metalness":0.78,"roughness":0.35}""")
         };
 
         var variantsAdded = 0;
+        var variantsUpdated = 0;
         foreach (var v in variantDefs)
         {
-            if (existingSkus.Contains(v.Sku))
+            if (existingVariants.TryGetValue(v.Sku, out var existingVariant))
             {
+                if (existingVariant.PriceOverride != v.PriceOverride)
+                {
+                    existingVariant.PriceOverride = v.PriceOverride;
+                    variantsUpdated++;
+                }
                 continue;
             }
 
-            db.ProductVariants.Add(new ProductVariant
+            var createdVariant = new ProductVariant
             {
                 ProductId = productsBySlug[v.ProductSlug].Id,
                 Sku = v.Sku,
@@ -434,11 +441,13 @@ public static class GearvnDbSeeder
                 PriceOverride = v.PriceOverride,
                 StockQty = v.StockQty,
                 IsActive = true
-            });
+            };
+            db.ProductVariants.Add(createdVariant);
+            existingVariants[v.Sku] = createdVariant;
             variantsAdded++;
         }
 
-        if (variantsAdded > 0)
+        if (variantsAdded > 0 || variantsUpdated > 0)
         {
             await db.SaveChangesAsync(ct);
         }

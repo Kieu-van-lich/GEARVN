@@ -36,7 +36,7 @@ const FALLBACK_DETAILS: Record<string, ProductDetailDto> = {
     brand: "GEARVN Atelier",
     categorySlug: "ban-phim-co",
     categoryName: "Bàn phím cơ",
-    basePrice: 4_290_000,
+    basePrice: 1_072_500,
     shortDesc:
       "Kit bàn phím cơ 75% phay CNC nhôm 6063 nguyên khối, tạ đồng PVD, Gasket Mount và núm xoay đa năng.",
     descriptionMd:
@@ -56,7 +56,7 @@ const FALLBACK_DETAILS: Record<string, ProductDetailDto> = {
         name: "Obsidian Vermilion",
         swatchPrimary: "#2B2B30",
         swatchAccent: "#D84A2E",
-        effectivePrice: 4_290_000,
+        effectivePrice: 1_072_500,
         stockQty: 14,
       },
       {
@@ -66,7 +66,7 @@ const FALLBACK_DETAILS: Record<string, ProductDetailDto> = {
         name: "Raw Titanium Silver",
         swatchPrimary: "#B4B4AE",
         swatchAccent: "#C89B6E",
-        effectivePrice: 4_590_000,
+        effectivePrice: 1_147_500,
         stockQty: 8,
       },
     ],
@@ -95,7 +95,7 @@ const FALLBACK_DETAILS: Record<string, ProductDetailDto> = {
     brand: "GEARVN Acoustic",
     categorySlug: "tai-nghe",
     categoryName: "Tai nghe",
-    basePrice: 21_900_000,
+    basePrice: 2_190_000,
     shortDesc:
       "Tai nghe kiểm âm không gian mở phay từ Titanium Grade-5, màng loa Beryllium 50mm và da cừu Ý.",
     descriptionMd:
@@ -115,7 +115,7 @@ const FALLBACK_DETAILS: Record<string, ProductDetailDto> = {
         name: "Obsidian Vermilion",
         swatchPrimary: "#4E4C49",
         swatchAccent: "#C9522B",
-        effectivePrice: 21_900_000,
+        effectivePrice: 2_190_000,
         stockQty: 6,
       },
     ],
@@ -137,7 +137,7 @@ const FALLBACK_DETAILS: Record<string, ProductDetailDto> = {
     brand: "GEARVN Esports",
     categorySlug: "chuot-gaming",
     categoryName: "Chuột Gaming",
-    basePrice: 2_690_000,
+    basePrice: 672_500,
     shortDesc:
       "Chuột không dây siêu nhẹ 49g vỏ hợp kim magie-nhựa cao cấp, cảm biến PAW3950 và receiver 8K Hz.",
     specsJson:
@@ -155,7 +155,7 @@ const FALLBACK_DETAILS: Record<string, ProductDetailDto> = {
         name: "Carbon Vermilion",
         swatchPrimary: "#1E1F24",
         swatchAccent: "#D84A2E",
-        effectivePrice: 2_690_000,
+        effectivePrice: 672_500,
         stockQty: 22,
       },
     ],

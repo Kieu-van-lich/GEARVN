@@ -56,7 +56,7 @@ public class CommerceAndSepayTests
         Assert.NotNull(cart);
         var m1Item = Assert.Single(cart.Items);
         Assert.Equal(2, cart.TotalQuantity);
-        Assert.Equal(5_380_000L, cart.Subtotal);
+        Assert.Equal(1_345_000L, cart.Subtotal);
 
         // Update M1 Pro qty -> 3
         var updateResp = await guestClient.PatchAsJsonAsync($"/api/cart/items/{m1Item.Id}", new UpdateCartItemRequest
@@ -67,7 +67,7 @@ public class CommerceAndSepayTests
         var updatedCart = await updateResp.Content.ReadFromJsonAsync<CartDto>(JsonOptions);
         Assert.NotNull(updatedCart);
         Assert.Equal(3, updatedCart.TotalQuantity);
-        Assert.Equal(8_070_000L, updatedCart.Subtotal);
+        Assert.Equal(2_017_500L, updatedCart.Subtotal);
 
         // Exceeding stock -> 409 Conflict
         var overStockResp = await guestClient.PatchAsJsonAsync($"/api/cart/items/{m1Item.Id}", new UpdateCartItemRequest
@@ -109,7 +109,7 @@ public class CommerceAndSepayTests
         var mergedItem = Assert.Single(mergedCart.Items);
         Assert.Equal(m1VariantId, mergedItem.VariantId);
         Assert.Equal(3, mergedItem.Quantity);
-        Assert.Equal(8_070_000L, mergedCart.Subtotal);
+        Assert.Equal(2_017_500L, mergedCart.Subtotal);
 
         // Guest session cart should now be empty/deleted
         var guestAfterMerge = await guestClient.GetFromJsonAsync<CartDto>("/api/cart", JsonOptions);
@@ -244,10 +244,10 @@ public class CommerceAndSepayTests
         Assert.NotNull(codOrder);
         Assert.StartsWith("GVN", codOrder.OrderCode);
         Assert.DoesNotContain("-", codOrder.OrderCode);
-        Assert.Equal(9_380_000L, codOrder.Subtotal); // 4,290,000 + 5,090,000
-        Assert.Equal(938_000L, codOrder.DiscountAmount); // 10%
+        Assert.Equal(6_162_500L, codOrder.Subtotal); // 1,072,500 + 5,090,000
+        Assert.Equal(616_250L, codOrder.DiscountAmount); // 10%
         Assert.Equal(0L, codOrder.ShippingFee);
-        Assert.Equal(8_442_000L, codOrder.TotalAmount);
+        Assert.Equal(5_546_250L, codOrder.TotalAmount);
         Assert.Equal("COD", codOrder.PaymentMethod);
         Assert.Equal("UNPAID", codOrder.PaymentStatus);
         Assert.Equal("PENDING", codOrder.OrderStatus);
@@ -273,7 +273,7 @@ public class CommerceAndSepayTests
         var forbiddenOrderGet = await otherUserClient.GetAsync($"/api/orders/{codOrder.OrderCode}");
         Assert.Equal(HttpStatusCode.Forbidden, forbiddenOrderGet.StatusCode);
 
-        // Guest adds 1 mousepad (690,000 -> 30,000 shipping fee) and checks out with SEPAY_VIETQR
+        // Guest adds 1 mousepad (69,000 -> 30,000 shipping fee) and checks out with SEPAY_VIETQR
         guestClient.DefaultRequestHeaders.Add("X-Cart-Session", "guest-sepay-session");
         await guestClient.PostAsJsonAsync("/api/cart/items", new AddCartItemRequest
         {
@@ -290,12 +290,12 @@ public class CommerceAndSepayTests
         Assert.Equal(HttpStatusCode.Created, sepayOrderResp.StatusCode);
         var sepayOrder = await sepayOrderResp.Content.ReadFromJsonAsync<OrderDto>(JsonOptions);
         Assert.NotNull(sepayOrder);
-        Assert.Equal(690_000L, sepayOrder.Subtotal);
+        Assert.Equal(69_000L, sepayOrder.Subtotal);
         Assert.Equal(30_000L, sepayOrder.ShippingFee);
-        Assert.Equal(720_000L, sepayOrder.TotalAmount);
+        Assert.Equal(99_000L, sepayOrder.TotalAmount);
         Assert.NotNull(sepayOrder.SepayQr);
         Assert.Contains($"acc={TestAccountNumber}", sepayOrder.SepayQr.QrImageUrl);
-        Assert.Contains("amount=720000", sepayOrder.SepayQr.QrImageUrl);
+        Assert.Contains("amount=99000", sepayOrder.SepayQr.QrImageUrl);
         Assert.Contains($"des={sepayOrder.OrderCode}", sepayOrder.SepayQr.QrImageUrl);
 
         // Guest order lookup requires matching guestEmail
@@ -375,14 +375,14 @@ public class CommerceAndSepayTests
         });
         var order = await orderResp.Content.ReadFromJsonAsync<OrderDto>(JsonOptions);
         Assert.NotNull(order);
-        Assert.Equal(720_000L, order.TotalAmount);
+        Assert.Equal(99_000L, order.TotalAmount);
 
         // 1. Wrong/missing Apikey -> 401
         var unauthWebhook = await client.PostAsJsonAsync("/api/payments/sepay-webhook", new
         {
             id = 1001,
             transferType = "in",
-            transferAmount = 720_000,
+            transferAmount = 99_000,
             content = $"Thanh toan {order.OrderCode}"
         });
         Assert.Equal(HttpStatusCode.Unauthorized, unauthWebhook.StatusCode);
@@ -395,7 +395,7 @@ public class CommerceAndSepayTests
             id = 1002,
             gateway = "MBBank",
             transferType = "in",
-            transferAmount = 500_000,
+            transferAmount = 50_000,
             content = $"CK {order.OrderCode}"
         });
         Assert.Equal(HttpStatusCode.OK, underpayResp.StatusCode);
@@ -416,7 +416,7 @@ public class CommerceAndSepayTests
             accountNumber = TestAccountNumber,
             content = $"MBVCB {order.OrderCode} GEARVN",
             transferType = "in",
-            transferAmount = 720_000,
+            transferAmount = 99_000,
             referenceCode = "FT263370001"
         };
         var paidResp = await client.PostAsJsonAsync("/api/payments/sepay-webhook", paidPayload);

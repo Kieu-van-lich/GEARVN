@@ -382,8 +382,8 @@ public class AdminApiTests
             "/api/admin/analytics/overview?lowStockThreshold=5", JsonOptions);
 
         Assert.NotNull(overview);
-        Assert.Equal(6_900_000L, overview.TodayRevenueVnd);
-        Assert.Equal(6_900_000L, overview.MonthRevenueVnd);
+        Assert.Equal(3_061_500L, overview.TodayRevenueVnd);
+        Assert.Equal(3_061_500L, overview.MonthRevenueVnd);
         Assert.Equal(2, overview.TotalOrders);
         Assert.Equal(1, overview.StandardOrdersCount);
         Assert.Equal(1, overview.Custom3dOrdersCount);

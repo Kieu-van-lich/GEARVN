@@ -114,12 +114,12 @@ public class DatabaseModelAndSeederTests
         Assert.True(BCrypt.Net.BCrypt.Verify("Admin@123!", admin.PasswordHash));
 
         var arc01 = await db.Products.SingleAsync(p => p.Slug == "gearvn-arc-01");
-        Assert.Equal(21_900_000L, arc01.BasePrice);
+        Assert.Equal(2_190_000L, arc01.BasePrice);
         Assert.Equal("HEADPHONE_ARC", arc01.Model3DType);
         Assert.True(arc01.IsCustomizable3D);
 
         var k75 = await db.Products.SingleAsync(p => p.Slug == "gearvn-k75-pro");
-        Assert.Equal(4_290_000L, k75.BasePrice);
+        Assert.Equal(1_072_500L, k75.BasePrice);
         Assert.Equal("KEYBOARD_75", k75.Model3DType);
 
         var gearvn10 = await db.Vouchers.SingleAsync(v => v.Code == "GEARVN10");

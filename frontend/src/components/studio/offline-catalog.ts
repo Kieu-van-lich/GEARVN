@@ -61,7 +61,7 @@ export const OFFLINE_CUSTOMIZER_CATALOGS: Record<string, CustomizerCatalogDto> =
     productId: "offline-gearvn-k75-pro",
     productSlug: "gearvn-k75-pro",
     productName: "GEARVN K-75 CNC Custom",
-    basePrice: 4_290_000,
+    basePrice: 1_072_500,
     model3DType: "KEYBOARD_75",
     model3DUrl: null,
     groups: [
@@ -130,7 +130,7 @@ export const OFFLINE_CUSTOMIZER_CATALOGS: Record<string, CustomizerCatalogDto> =
     productId: "offline-gearvn-arc-01",
     productSlug: "gearvn-arc-01",
     productName: "GEARVN ARC-01 Titanium",
-    basePrice: 21_900_000,
+    basePrice: 2_190_000,
     model3DType: "HEADPHONE_ARC",
     model3DUrl: null,
     groups: [
@@ -164,7 +164,7 @@ export const OFFLINE_CUSTOMIZER_CATALOGS: Record<string, CustomizerCatalogDto> =
     productId: "offline-gearvn-m1-pro",
     productSlug: "gearvn-m1-pro",
     productName: "GEARVN M1 Pro 8K",
-    basePrice: 2_690_000,
+    basePrice: 672_500,
     model3DType: "MOUSE_PRO",
     model3DUrl: null,
     groups: [
@@ -199,7 +199,7 @@ export const OFFLINE_CUSTOMIZER_CATALOGS: Record<string, CustomizerCatalogDto> =
     productId: "offline-gearvn-k65-he",
     productSlug: "gearvn-k65-he",
     productName: "GEARVN K-65 Hall Effect",
-    basePrice: 3_490_000,
+    basePrice: 872_500,
     model3DType: "KEYBOARD_65",
     model3DUrl: null,
     groups: [

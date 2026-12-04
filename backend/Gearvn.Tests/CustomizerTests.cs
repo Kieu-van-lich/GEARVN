@@ -85,9 +85,9 @@ public class CustomizerTests
         Assert.NotNull(validPrice);
         Assert.True(validPrice.IsValid);
         Assert.True(validPrice.IsInStock);
-        Assert.Equal(4_290_000L, validPrice.BasePrice);
+        Assert.Equal(1_072_500L, validPrice.BasePrice);
         Assert.Equal(1_890_000L, validPrice.ComponentsTotal);
-        Assert.Equal(6_180_000L, validPrice.TotalPrice);
+        Assert.Equal(2_962_500L, validPrice.TotalPrice);
         Assert.Equal(7, validPrice.BomItems.Count);
         Assert.Contains("thock", validPrice.SoundProfileSummary, StringComparison.OrdinalIgnoreCase);
 
@@ -220,7 +220,7 @@ public class CustomizerTests
         var saved = await saveResp.Content.ReadFromJsonAsync<SavedConfigurationDto>(JsonOptions);
         Assert.NotNull(saved);
         Assert.StartsWith("K75-", saved.ShareCode);
-        Assert.Equal(6_180_000L, saved.ComputedPrice);
+        Assert.Equal(2_962_500L, saved.ComputedPrice);
         Assert.Equal("SONNY", saved.EngravingText);
 
         // Restore case-insensitively via GET /api/customizer/configurations/{shareCode}
@@ -229,7 +229,7 @@ public class CustomizerTests
         var restored = await restoreResp.Content.ReadFromJsonAsync<SavedConfigurationDto>(JsonOptions);
         Assert.NotNull(restored);
         Assert.Equal(saved.Id, restored.Id);
-        Assert.Equal(6_180_000L, restored.Pricing.TotalPrice);
+        Assert.Equal(2_962_500L, restored.Pricing.TotalPrice);
         Assert.True(restored.Pricing.IsValid);
 
         // /my returns only owner's saved configurations
@@ -280,7 +280,7 @@ public class CustomizerTests
         var cart = await addCartResp.Content.ReadFromJsonAsync<CartDto>(JsonOptions);
         var cartItem = Assert.Single(cart!.Items);
         Assert.Equal("CUSTOM_3D", cartItem.ItemType);
-        Assert.Equal(6_180_000L, cartItem.UnitPrice);
+        Assert.Equal(2_962_500L, cartItem.UnitPrice);
 
         // 3. Place order (Task #3) -> must deduct every selected CustomComponent's StockQty by 1
         var orderResp = await client.PostAsJsonAsync("/api/orders", new CreateOrderRequest
@@ -300,7 +300,7 @@ public class CustomizerTests
         Assert.Equal(HttpStatusCode.Created, orderResp.StatusCode);
         var order = await orderResp.Content.ReadFromJsonAsync<OrderDto>(JsonOptions);
         Assert.NotNull(order);
-        Assert.Equal(6_180_000L, order.TotalAmount);
+        Assert.Equal(2_962_500L, order.TotalAmount);
         var orderItem = Assert.Single(order.Items);
         Assert.Equal("CUSTOM_3D", orderItem.ItemType);
         Assert.Equal(saved.ShareCode, orderItem.SkuOrBuildCode);
