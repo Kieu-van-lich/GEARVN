@@ -68,6 +68,22 @@ const ORDER_STATUS_OPTIONS = [
   "CANCELLED",
 ] as const;
 
+const ORDER_STATUS_LABELS: Record<string, string> = {
+  PENDING: "Chờ xác nhận",
+  CONFIRMED: "Đã xác nhận",
+  BUILDING_CUSTOM: "Đang lắp ráp Custom 3D",
+  SHIPPING: "Đang giao hàng",
+  DELIVERED: "Đã giao hàng",
+  CANCELLED: "Đã hủy",
+  RETURNED: "Đã hoàn trả",
+  NEW: "Tạo đơn",
+};
+
+function getOrderStatusLabel(status?: string | null): string {
+  if (!status) return "";
+  return ORDER_STATUS_LABELS[status.toUpperCase()] ?? status;
+}
+
 export function AdminOrdersClient() {
   const [ordersData, setOrdersData] = useState<PagedResult<AdminOrderDetailDto> | null>(null);
   const [orderStatusFilter, setOrderStatusFilter] = useState("");
@@ -155,7 +171,7 @@ export function AdminOrdersClient() {
       setSelectedOrder(updated);
       setFeedback({
         type: "success",
-        text: `Đã cập nhật trạng thái đơn ${updated.orderCode} sang ${updated.orderStatus}.`,
+        text: `Đã cập nhật trạng thái đơn ${updated.orderCode} sang ${getOrderStatusLabel(updated.orderStatus)}.`,
       });
       await loadOrders();
     } catch (err) {
@@ -205,7 +221,7 @@ export function AdminOrdersClient() {
           <option value="">Mọi trạng thái đơn</option>
           {ORDER_STATUS_OPTIONS.map((st) => (
             <option key={st} value={st}>
-              {st}
+              {getOrderStatusLabel(st)}
             </option>
           ))}
         </select>
@@ -261,7 +277,7 @@ export function AdminOrdersClient() {
                       {order.orderCode}
                     </span>
                     <span className="font-mono-tech rounded-full bg-[#D84A2E]/20 px-2.5 py-0.5 text-[10px] text-[#EA5A3D]">
-                      {order.orderStatus}
+                      {getOrderStatusLabel(order.orderStatus)}
                     </span>
                     <span className="font-mono-tech rounded-full bg-white/10 px-2.5 py-0.5 text-[10px]">
                       {order.paymentMethod} · {order.paymentStatus}
@@ -461,7 +477,7 @@ export function AdminOrdersClient() {
                     >
                       {ORDER_STATUS_OPTIONS.map((st) => (
                         <option key={st} value={st}>
-                          {st}
+                          {getOrderStatusLabel(st)}
                         </option>
                       ))}
                     </select>
@@ -477,7 +493,7 @@ export function AdminOrdersClient() {
                     <div className="flex items-start gap-2 rounded-xl border border-amber-400/50 bg-amber-400/10 p-3 text-xs text-amber-200">
                       <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
                       <span>
-                        Cảnh báo: Chuyển sang <strong>CANCELLED</strong> sẽ tự động hoàn kho nguyên tử toàn bộ biến thể và linh kiện 3D trên Backend!
+                        Cảnh báo: Chuyển sang <strong>{getOrderStatusLabel("CANCELLED")}</strong> sẽ tự động hoàn kho nguyên tử toàn bộ biến thể và linh kiện 3D trên Backend!
                       </span>
                     </div>
                   )}
@@ -520,7 +536,8 @@ export function AdminOrdersClient() {
                         {selectedOrder.statusHistories.map((h) => (
                           <li key={h.id} className="border-b border-white/5 pb-1.5">
                             <p className="font-mono-tech font-semibold text-[#F4F1EB]">
-                              {h.fromStatus || "NEW"} → {h.toStatus}
+                              {getOrderStatusLabel(h.fromStatus || "NEW")} →{" "}
+                              {getOrderStatusLabel(h.toStatus)}
                             </p>
                             <p className="text-[11px] text-[#9E9A91]">
                               {h.changedBy || "System"} {h.note ? `· ${h.note}` : ""}
