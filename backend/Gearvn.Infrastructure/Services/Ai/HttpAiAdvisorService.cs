@@ -83,6 +83,19 @@ public class HttpAiAdvisorService : IAiAdvisorClient
                 return await _fallback.RecommendAsync(request, ct);
             }
 
+            var returnedSlugs = remoteResult.RecommendedProducts
+                .Select(p => p.Slug)
+                .Where(s => !string.IsNullOrWhiteSpace(s))
+                .ToList();
+
+            if (await _fallback.HasUncoveredCategoryProductsAsync(request, returnedSlugs, ct))
+            {
+                _logger.LogInformation(
+                    "AiService does not cover dynamic category '{CategorySlug}'; using DB-backed MockAiAdvisorService.",
+                    request.CategorySlug);
+                return await _fallback.RecommendAsync(request, ct);
+            }
+
             return remoteResult;
         }
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)

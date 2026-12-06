@@ -19,6 +19,45 @@ public class AdminProductsController : ControllerBase
         _catalogService = catalogService;
     }
 
+    [HttpGet("categories")]
+    [ProducesResponseType(typeof(List<AdminCategoryDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<List<AdminCategoryDto>>> GetCategories(CancellationToken ct)
+    {
+        var list = await _catalogService.GetCategoriesAsync(ct);
+        return Ok(list);
+    }
+
+    [HttpPost("categories")]
+    [Authorize(Roles = RoleNames.Admin)]
+    [ProducesResponseType(typeof(AdminCategoryDto), StatusCodes.Status201Created)]
+    public async Task<IActionResult> CreateCategory([FromBody] CreateAdminCategoryRequest request, CancellationToken ct)
+    {
+        var result = await _catalogService.CreateCategoryAsync(request, ct);
+        return ToActionResult(result);
+    }
+
+    [HttpPatch("categories/{id:guid}")]
+    [Authorize(Roles = RoleNames.Admin)]
+    [ProducesResponseType(typeof(AdminCategoryDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> UpdateCategory(Guid id, [FromBody] UpdateAdminCategoryRequest request, CancellationToken ct)
+    {
+        var result = await _catalogService.UpdateCategoryAsync(id, request, ct);
+        return ToActionResult(result);
+    }
+
+    [HttpDelete("categories/{id:guid}")]
+    [Authorize(Roles = RoleNames.Admin)]
+    public async Task<IActionResult> DeactivateCategory(Guid id, CancellationToken ct)
+    {
+        var result = await _catalogService.DeactivateCategoryAsync(id, ct);
+        if (!result.Succeeded)
+        {
+            return StatusCode(result.StatusCode, new { error = result.ErrorMessage });
+        }
+
+        return NoContent();
+    }
+
     [HttpGet("products")]
     [ProducesResponseType(typeof(PagedResult<AdminProductSummaryDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<PagedResult<AdminProductSummaryDto>>> GetProducts(
@@ -49,9 +88,12 @@ public class AdminProductsController : ControllerBase
 
     [HttpDelete("products/{id:guid}")]
     [Authorize(Roles = RoleNames.Admin)]
-    public async Task<IActionResult> ArchiveProduct(Guid id, CancellationToken ct)
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> DeleteProductPermanently(Guid id, CancellationToken ct)
     {
-        var result = await _catalogService.ArchiveProductAsync(id, ct);
+        var result = await _catalogService.DeleteProductPermanentlyAsync(id, ct);
         if (!result.Succeeded)
         {
             return StatusCode(result.StatusCode, new { error = result.ErrorMessage });

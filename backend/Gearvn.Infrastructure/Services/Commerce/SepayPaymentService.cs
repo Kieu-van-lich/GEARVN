@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Gearvn.Core.DTOs.Commerce;
 using Gearvn.Core.Entities;
@@ -14,6 +15,7 @@ namespace Gearvn.Infrastructure.Services.Commerce;
 public partial class SepayPaymentService : ISepayPaymentService
 {
     private const string ApikeyPrefix = "Apikey ";
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly AppDbContext _db;
     private readonly IConfiguration _configuration;
     private readonly ILogger<SepayPaymentService> _logger;
@@ -37,7 +39,10 @@ public partial class SepayPaymentService : ISepayPaymentService
         string rawPayloadJson,
         CancellationToken ct = default)
     {
-        var configuredApiKey = _configuration["SePay:WebhookApiKey"];
+        var isSandbox = IsSandboxMode();
+        var configuredApiKey = isSandbox
+            ? _configuration["SePay:Sandbox:WebhookApiKey"]
+            : _configuration["SePay:WebhookApiKey"];
         if (!IsValidApikeyHeader(authorizationHeader, configuredApiKey))
         {
             return CommerceResult<SepayWebhookResultDto>.Failure(401, "Unauthorized SePay webhook API key.");
@@ -49,6 +54,7 @@ public partial class SepayPaymentService : ISepayPaymentService
             {
                 Success = true,
                 Status = "ignored",
+                IsSandbox = isSandbox,
                 Message = "Bỏ qua giao dịch không phải chuyển tiền vào."
             });
         }
@@ -62,7 +68,7 @@ public partial class SepayPaymentService : ISepayPaymentService
         var existingTx = await _db.PaymentTransactions
             .AsNoTracking()
             .Where(t => t.ExternalTxId == externalTxId)
-            .Select(t => new { t.OrderId })
+            .Select(t => new { t.OrderId, t.ReferenceCode })
             .FirstOrDefaultAsync(ct);
 
         if (existingTx is not null)
@@ -79,6 +85,9 @@ public partial class SepayPaymentService : ISepayPaymentService
                 Status = "already_processed",
                 AlreadyProcessed = true,
                 OrderCode = existingOrderCode,
+                ExternalTxId = externalTxId,
+                ReferenceCode = existingTx.ReferenceCode ?? payload.ReferenceCode,
+                IsSandbox = isSandbox,
                 Message = "Giao dịch đã được xử lý trước đó."
             });
         }
@@ -90,6 +99,7 @@ public partial class SepayPaymentService : ISepayPaymentService
             {
                 Success = true,
                 Status = "ignored",
+                IsSandbox = isSandbox,
                 Message = "Không tìm thấy mã đơn hàng GEARVN trong nội dung chuyển khoản."
             });
         }
@@ -104,11 +114,13 @@ public partial class SepayPaymentService : ISepayPaymentService
                 Success = true,
                 Status = "ignored",
                 OrderCode = extractedOrderCode,
+                IsSandbox = isSandbox,
                 Message = $"Không tìm thấy đơn hàng {extractedOrderCode}."
             });
         }
 
-        if (string.Equals(order.SepayTransactionId, externalTxId, StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(order.SepayTransactionId, externalTxId, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(order.PaymentStatus, "PAID", StringComparison.OrdinalIgnoreCase))
         {
             return CommerceResult<SepayWebhookResultDto>.Success(200, new SepayWebhookResultDto
             {
@@ -116,6 +128,9 @@ public partial class SepayPaymentService : ISepayPaymentService
                 Status = "already_processed",
                 AlreadyProcessed = true,
                 OrderCode = order.OrderCode,
+                ExternalTxId = order.SepayTransactionId ?? externalTxId,
+                ReferenceCode = payload.ReferenceCode,
+                IsSandbox = isSandbox,
                 Message = "Giao dịch đã được ghi nhận trên đơn hàng."
             });
         }
@@ -134,6 +149,9 @@ public partial class SepayPaymentService : ISepayPaymentService
                 Status = "amount_mismatch",
                 AlreadyProcessed = false,
                 OrderCode = order.OrderCode,
+                ExternalTxId = externalTxId,
+                ReferenceCode = payload.ReferenceCode,
+                IsSandbox = isSandbox,
                 Message = $"Số tiền chuyển ({payload.TransferAmount:N0}₫) nhỏ hơn tổng đơn hàng ({order.TotalAmount:N0}₫)."
             });
         }
@@ -151,8 +169,10 @@ public partial class SepayPaymentService : ISepayPaymentService
                 OrderId = order.Id,
                 FromStatus = "PENDING",
                 ToStatus = "CONFIRMED",
-                ChangedBy = "SEPAY_WEBHOOK",
-                Note = $"Thanh toán SePay VietQR #{externalTxId} ({payload.TransferAmount:N0}₫).",
+                ChangedBy = isSandbox ? "SEPAY_SANDBOX" : "SEPAY_WEBHOOK",
+                Note = isSandbox
+                    ? $"[SANDBOX] Thanh toán SePay VietQR #{externalTxId} ({payload.TransferAmount:N0}₫)."
+                    : $"Thanh toán SePay VietQR #{externalTxId} ({payload.TransferAmount:N0}₫).",
                 CreatedAt = now
             });
         }
@@ -160,7 +180,7 @@ public partial class SepayPaymentService : ISepayPaymentService
         _db.PaymentTransactions.Add(new PaymentTransaction
         {
             OrderId = order.Id,
-            Gateway = "SEPAY",
+            Gateway = isSandbox ? "SEPAY_SANDBOX" : "SEPAY",
             ExternalTxId = externalTxId,
             TransferAmount = payload.TransferAmount,
             Content = payload.Content,
@@ -177,9 +197,89 @@ public partial class SepayPaymentService : ISepayPaymentService
             Status = "processed",
             AlreadyProcessed = false,
             OrderCode = order.OrderCode,
-            Message = $"Đã xác nhận thanh toán đơn hàng {order.OrderCode}."
+            ExternalTxId = externalTxId,
+            ReferenceCode = payload.ReferenceCode,
+            IsSandbox = isSandbox,
+            Message = isSandbox
+                ? $"[SANDBOX] Đã xác nhận thanh toán đơn hàng {order.OrderCode}."
+                : $"Đã xác nhận thanh toán đơn hàng {order.OrderCode}."
         });
     }
+
+    public async Task<CommerceResult<SepayWebhookResultDto>> SimulateSandboxPaymentAsync(
+        string orderCode,
+        CancellationToken ct = default)
+    {
+        if (!IsSandboxMode())
+        {
+            return CommerceResult<SepayWebhookResultDto>.Failure(
+                403,
+                "Chế độ SePay Sandbox đang tắt. Không thể mô phỏng thanh toán trong môi trường Live.");
+        }
+
+        if (string.IsNullOrWhiteSpace(orderCode))
+        {
+            return CommerceResult<SepayWebhookResultDto>.Failure(400, "Vui lòng cung cấp mã đơn hàng (orderCode).");
+        }
+
+        var sandboxWebhookKey = _configuration["SePay:Sandbox:WebhookApiKey"];
+        if (string.IsNullOrWhiteSpace(sandboxWebhookKey))
+        {
+            return CommerceResult<SepayWebhookResultDto>.Failure(
+                500,
+                "Chưa cấu hình SePay:Sandbox:WebhookApiKey cho chế độ Sandbox.");
+        }
+
+        var normalizedCode = orderCode.Trim().ToUpperInvariant();
+        var order = await _db.Orders
+            .AsNoTracking()
+            .FirstOrDefaultAsync(o => o.OrderCode.ToUpper() == normalizedCode, ct);
+
+        if (order is null)
+        {
+            return CommerceResult<SepayWebhookResultDto>.Failure(404, $"Không tìm thấy đơn hàng {normalizedCode}.");
+        }
+
+        if (!string.Equals(order.PaymentMethod, "SEPAY_VIETQR", StringComparison.OrdinalIgnoreCase))
+        {
+            return CommerceResult<SepayWebhookResultDto>.Failure(
+                400,
+                "Chỉ hỗ trợ mô phỏng thanh toán cho đơn hàng sử dụng phương thức SEPAY_VIETQR.");
+        }
+
+        if (string.Equals(order.OrderStatus, "CANCELLED", StringComparison.OrdinalIgnoreCase))
+        {
+            return CommerceResult<SepayWebhookResultDto>.Failure(
+                400,
+                "Đơn hàng đã bị hủy, không thể mô phỏng thanh toán.");
+        }
+
+        var rawInt = BitConverter.ToInt64(order.Id.ToByteArray(), 0) & 0x0FFF_FFFF_FFFF_FFFFL;
+        var sandboxTxId = (rawInt % 8_999_999_999L) + 1_000_000_000L;
+        var sandboxBank = _configuration["SePay:Sandbox:BankCode"] ?? "MB";
+        var sandboxAcc = _configuration["SePay:Sandbox:AccountNumber"] ?? "0000000001";
+        var referenceCode = $"SBX-{order.OrderCode}";
+
+        var payload = new SepayWebhookPayload
+        {
+            Id = JsonSerializer.SerializeToElement(sandboxTxId),
+            Gateway = sandboxBank,
+            TransactionDate = DateTime.UtcNow.AddHours(7).ToString("yyyy-MM-dd HH:mm:ss"),
+            AccountNumber = sandboxAcc,
+            Code = order.OrderCode,
+            Content = $"SEPAY SANDBOX {order.OrderCode}",
+            TransferType = "in",
+            TransferAmount = order.TotalAmount,
+            ReferenceCode = referenceCode,
+            Description = $"[SANDBOX] Mô phỏng thanh toán SePay VietQR cho đơn {order.OrderCode}"
+        };
+
+        var rawJson = JsonSerializer.Serialize(payload, JsonOptions);
+        return await ProcessWebhookAsync($"{ApikeyPrefix}{sandboxWebhookKey}", payload, rawJson, ct);
+    }
+
+    private bool IsSandboxMode() =>
+        bool.TryParse(_configuration["SePay:SandboxMode"], out var parsed) && parsed;
 
     private static bool IsValidApikeyHeader(string? authorizationHeader, string? configuredApiKey)
     {

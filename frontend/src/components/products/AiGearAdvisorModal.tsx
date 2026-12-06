@@ -1,15 +1,16 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { X, Cpu, Sparkles, Loader2, ArrowRight, Sliders } from "lucide-react";
 import { apiFetch } from "@/lib/api-client";
 import { formatVnd } from "@/lib/format";
-import type { GearRecommendResponse } from "@/lib/types";
+import type { CategoryDto, GearRecommendResponse } from "@/lib/types";
 
 interface AiGearAdvisorModalProps {
   isOpen: boolean;
   onClose: () => void;
+  categories?: CategoryDto[];
 }
 
 const GENRE_OPTIONS = [
@@ -21,7 +22,11 @@ const GENRE_OPTIONS = [
 
 const BUDGET_PRESETS = [3_000_000, 5_000_000, 6_000_000, 10_000_000, 25_000_000];
 
-export function AiGearAdvisorModal({ isOpen, onClose }: AiGearAdvisorModalProps) {
+export function AiGearAdvisorModal({
+  isOpen,
+  onClose,
+  categories,
+}: AiGearAdvisorModalProps) {
   const [categorySlug, setCategorySlug] = useState<string>("");
   const [gameGenres, setGameGenres] = useState<string[]>(["FPS"]);
   const [gripStyle, setGripStyle] = useState<string>("claw");
@@ -30,8 +35,41 @@ export function AiGearAdvisorModal({ isOpen, onClose }: AiGearAdvisorModalProps)
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<GearRecommendResponse | null>(null);
+  const [fetchedCategories, setFetchedCategories] = useState<CategoryDto[]>([]);
+
+  const hasPropCategories = Boolean(categories && categories.length > 0);
+
+  useEffect(() => {
+    if (!isOpen || hasPropCategories) {
+      return;
+    }
+
+    let cancelled = false;
+    const controller = new AbortController();
+
+    void apiFetch<CategoryDto[]>("/api/categories", {
+      skipAuth: true,
+      trackColdStart: false,
+      signal: controller.signal,
+    })
+      .then((data) => {
+        if (!cancelled && Array.isArray(data)) {
+          setFetchedCategories(data);
+        }
+      })
+      .catch(() => {
+        // Giữ fallback 5 danh mục mặc định nếu API lỗi hoặc request bị hủy
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [isOpen, hasPropCategories]);
 
   if (!isOpen) return null;
+
+  const effectiveCategories = hasPropCategories ? categories! : fetchedCategories;
 
   const toggleGenre = (genre: string) => {
     setGameGenres((prev) =>
@@ -118,10 +156,21 @@ export function AiGearAdvisorModal({ isOpen, onClose }: AiGearAdvisorModalProps)
                   className="w-full rounded-lg border border-white/15 bg-[#0A0A0C] px-3 py-2 text-sm text-[#F4F1EB] focus:border-[#D84A2E] focus:outline-none"
                 >
                   <option value="">Tất cả thiết bị</option>
-                  <option value="ban-phim-co">Bàn phím cơ</option>
-                  <option value="chuot-gaming">Chuột Gaming</option>
-                  <option value="tai-nghe">Tai nghe kiểm âm</option>
-                  <option value="lot-chuot">Lót chuột</option>
+                  {effectiveCategories.length > 0 ? (
+                    effectiveCategories.map((cat) => (
+                      <option key={cat.id} value={cat.slug}>
+                        {cat.name}
+                      </option>
+                    ))
+                  ) : (
+                    <>
+                      <option value="ban-phim-co">Bàn phím cơ</option>
+                      <option value="chuot-gaming">Chuột Gaming</option>
+                      <option value="tai-nghe">Tai nghe kiểm âm</option>
+                      <option value="lot-chuot">Lót chuột</option>
+                      <option value="gia-do-laptop">Giá đỡ Laptop</option>
+                    </>
+                  )}
                 </select>
               </div>
 

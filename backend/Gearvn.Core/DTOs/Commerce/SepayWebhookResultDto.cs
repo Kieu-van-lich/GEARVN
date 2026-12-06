@@ -7,4 +7,7 @@ public class SepayWebhookResultDto
     public bool AlreadyProcessed { get; set; }
     public string? OrderCode { get; set; }
     public string? Message { get; set; }
+    public string? ExternalTxId { get; set; }
+    public string? ReferenceCode { get; set; }
+    public bool IsSandbox { get; set; }
 }

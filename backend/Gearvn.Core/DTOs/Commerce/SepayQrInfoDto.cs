@@ -8,4 +8,5 @@ public class SepayQrInfoDto
     public long Amount { get; set; }
     public string TransferContent { get; set; } = string.Empty;
     public string QrImageUrl { get; set; } = string.Empty;
+    public bool IsSandbox { get; set; }
 }

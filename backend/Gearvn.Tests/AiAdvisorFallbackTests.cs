@@ -235,4 +235,77 @@ public class AiAdvisorFallbackTests
         Assert.Equal("mock-rule-v1", emptyResult.Source);
         Assert.NotEmpty(emptyResult.RecommendedProducts);
     }
+
+    [Fact]
+    public async Task RecommendAsync_FallsBackToDbAdvisor_WhenRemoteDoesNotCoverNewDynamicCategory()
+    {
+        await using var db = await CreateSeededDbAsync();
+
+        var glovesCategory = new Gearvn.Core.Entities.Category
+        {
+            Name = "Găng tay",
+            Slug = "gang-tay",
+            SortOrder = 6,
+            IsActive = true
+        };
+        db.Categories.Add(glovesCategory);
+        db.Products.Add(new Gearvn.Core.Entities.Product
+        {
+            Category = glovesCategory,
+            Name = "Găng tay Gaming",
+            Slug = "gang-tay-gaming",
+            Brand = "GEARVN Esports",
+            BasePrice = 249_000,
+            Status = "ACTIVE",
+            Model3DType = "NONE"
+        });
+        await db.SaveChangesAsync();
+
+        var fallback = new MockAiAdvisorService(db);
+
+        // Remote Python AI only knows the 10 seeded items, so it returns gearvn-k75-pro even for "gang-tay"
+        var remotePayload = new GearRecommendResponse
+        {
+            Source = "gearvn-ai-tfidf-v1",
+            SummaryReason = "Remote fallback without dynamic category.",
+            RecommendedProducts =
+            [
+                new RecommendedProductDto
+                {
+                    Slug = "gearvn-k75-pro",
+                    MatchScore = 0.72,
+                    Reason = "Seeded keyboard."
+                }
+            ]
+        };
+
+        var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            var resp = new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(remotePayload, options: CamelCaseJson)
+            };
+            return Task.FromResult(resp);
+        });
+
+        using var httpClient = new HttpClient(handler)
+        {
+            BaseAddress = new Uri("http://127.0.0.1:7860/")
+        };
+
+        var service = new HttpAiAdvisorService(
+            new StubHttpClientFactory(httpClient),
+            fallback,
+            NullLogger<HttpAiAdvisorService>.Instance);
+
+        var result = await service.RecommendAsync(new GearRecommendRequest
+        {
+            CategorySlug = "gang-tay",
+            GameGenres = ["FPS"],
+            BudgetVnd = 500_000
+        });
+
+        Assert.Equal("mock-rule-v1", result.Source);
+        Assert.Contains(result.RecommendedProducts, p => p.Slug == "gang-tay-gaming");
+    }
 }

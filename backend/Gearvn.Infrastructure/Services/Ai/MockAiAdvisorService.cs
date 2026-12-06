@@ -19,6 +19,38 @@ public class MockAiAdvisorService : IAiAdvisorClient
         _db = db;
     }
 
+    public async Task<bool> HasUncoveredCategoryProductsAsync(
+        GearRecommendRequest request,
+        IReadOnlyCollection<string> returnedSlugs,
+        CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.CategorySlug))
+        {
+            return false;
+        }
+
+        var catSlug = request.CategorySlug.Trim().ToLowerInvariant();
+        var categoryProducts = await _db.Products
+            .AsNoTracking()
+            .Where(p => p.Status == ActiveStatus && p.Category.Slug.ToLower() == catSlug)
+            .Select(p => new { p.Slug, p.BasePrice })
+            .ToListAsync(ct);
+
+        if (categoryProducts.Count == 0)
+        {
+            return false;
+        }
+
+        var returnedSet = new HashSet<string>(returnedSlugs, StringComparer.OrdinalIgnoreCase);
+        var remoteMatchedCategory = categoryProducts.Any(p => returnedSet.Contains(p.Slug));
+        if (remoteMatchedCategory)
+        {
+            return false;
+        }
+
+        return request.BudgetVnd <= 0 || categoryProducts.Any(p => p.BasePrice <= request.BudgetVnd);
+    }
+
     public async Task<GearRecommendResponse> RecommendAsync(GearRecommendRequest request, CancellationToken ct = default)
     {
         var activeProducts = await _db.Products

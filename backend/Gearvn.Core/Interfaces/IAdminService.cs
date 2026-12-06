@@ -11,10 +11,15 @@ public interface IAdminAnalyticsService
 
 public interface IAdminCatalogService
 {
+    Task<List<AdminCategoryDto>> GetCategoriesAsync(CancellationToken ct = default);
+    Task<CommerceResult<AdminCategoryDto>> CreateCategoryAsync(CreateAdminCategoryRequest request, CancellationToken ct = default);
+    Task<CommerceResult<AdminCategoryDto>> UpdateCategoryAsync(Guid categoryId, UpdateAdminCategoryRequest request, CancellationToken ct = default);
+    Task<CommerceResult<bool>> DeactivateCategoryAsync(Guid categoryId, CancellationToken ct = default);
+
     Task<PagedResult<AdminProductSummaryDto>> GetProductsAsync(AdminProductListQuery query, CancellationToken ct = default);
     Task<CommerceResult<AdminProductSummaryDto>> CreateProductAsync(CreateAdminProductRequest request, CancellationToken ct = default);
     Task<CommerceResult<AdminProductSummaryDto>> UpdateProductAsync(Guid productId, UpdateAdminProductRequest request, CancellationToken ct = default);
-    Task<CommerceResult<bool>> ArchiveProductAsync(Guid productId, CancellationToken ct = default);
+    Task<CommerceResult<bool>> DeleteProductPermanentlyAsync(Guid productId, CancellationToken ct = default);
 
     Task<CommerceResult<AdminVariantDto>> CreateVariantAsync(Guid productId, CreateAdminVariantRequest request, CancellationToken ct = default);
     Task<CommerceResult<AdminVariantDto>> UpdateVariantAsync(Guid variantId, UpdateAdminVariantRequest request, CancellationToken ct = default);

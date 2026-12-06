@@ -9,4 +9,8 @@ public interface ISepayPaymentService
         SepayWebhookPayload payload,
         string rawPayloadJson,
         CancellationToken ct = default);
+
+    Task<CommerceResult<SepayWebhookResultDto>> SimulateSandboxPaymentAsync(
+        string orderCode,
+        CancellationToken ct = default);
 }

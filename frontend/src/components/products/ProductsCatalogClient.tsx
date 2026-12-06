@@ -1022,6 +1022,7 @@ export function ProductsCatalogClient() {
       <AiGearAdvisorModal
         isOpen={isAiModalOpen}
         onClose={() => setIsAiModalOpen(false)}
+        categories={categories}
       />
     </div>
   );

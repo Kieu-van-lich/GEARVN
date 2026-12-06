@@ -52,4 +52,28 @@ public class PaymentsController : ControllerBase
 
         return Ok(result.Data);
     }
+
+    [HttpPost("sandbox/simulate-success")]
+    [AllowAnonymous]
+    [ProducesResponseType(typeof(SepayWebhookResultDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> SimulateSandboxPayment(
+        [FromBody] SimulateSandboxPaymentRequest? request,
+        CancellationToken ct)
+    {
+        if (request is null || string.IsNullOrWhiteSpace(request.OrderCode))
+        {
+            return BadRequest(new { error = "Vui lòng cung cấp mã đơn hàng (orderCode)." });
+        }
+
+        var result = await _sepayPaymentService.SimulateSandboxPaymentAsync(request.OrderCode, ct);
+        if (!result.Succeeded)
+        {
+            return StatusCode(result.StatusCode, new { error = result.ErrorMessage });
+        }
+
+        return Ok(result.Data);
+    }
 }

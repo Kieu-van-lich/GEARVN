@@ -2,34 +2,43 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   Archive,
   ChevronDown,
   ChevronUp,
   Edit3,
+  FolderPlus,
+  ImageIcon,
   Plus,
+  RotateCcw,
   Search,
   ShieldAlert,
+  Tag,
+  Trash2,
   X,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api-client";
-import { formatVnd } from "@/lib/format";
+import { formatVnd, getFallbackProductImage, slugifyVi } from "@/lib/format";
 import type {
+  AdminCategoryDto,
   AdminCustomComponentDto,
   AdminProductSummaryDto,
   AdminVariantDto,
   CategoryDto,
+  CreateAdminCategoryRequest,
   CreateAdminCustomComponentRequest,
   CreateAdminProductRequest,
   CreateAdminVariantRequest,
   CustomizerCatalogDto,
   PagedResult,
+  UpdateAdminCategoryRequest,
   UpdateAdminCustomComponentRequest,
   UpdateAdminProductRequest,
   UpdateAdminVariantRequest,
 } from "@/lib/types";
 import { useAuthStore } from "@/stores/auth-store";
 
-type ProductsTab = "products" | "components";
+type ProductsTab = "products" | "categories" | "components";
 
 export function AdminProductsClient() {
   const user = useAuthStore((s) => s.user);
@@ -38,8 +47,8 @@ export function AdminProductsClient() {
   const [activeTab, setActiveTab] = useState<ProductsTab>("products");
   const [notice, setNotice] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  // Tab 1: Products & Variants state
-  const [categories, setCategories] = useState<CategoryDto[]>([]);
+  // Tab 1 & Tab 2: Categories, Products & Variants state
+  const [categories, setCategories] = useState<AdminCategoryDto[]>([]);
   const [productsData, setProductsData] = useState<PagedResult<AdminProductSummaryDto> | null>(null);
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [categoryFilter, setCategoryFilter] = useState("");
@@ -48,19 +57,45 @@ export function AdminProductsClient() {
   const [isLoadingProducts, setIsLoadingProducts] = useState(false);
   const [expandedProductId, setExpandedProductId] = useState<string | null>(null);
 
+  // Category Create / Edit Modal
+  const [categoryModalOpen, setCategoryModalOpen] = useState(false);
+  const [editingCategory, setEditingCategory] = useState<AdminCategoryDto | null>(null);
+  const [catName, setCatName] = useState("");
+  const [catSlug, setCatSlug] = useState("");
+  const [catSlugTouched, setCatSlugTouched] = useState(false);
+  const [catDesc, setCatDesc] = useState("");
+  const [catSortOrder, setCatSortOrder] = useState("");
+  const [catIsActive, setCatIsActive] = useState(true);
+
   // Product Create/Edit Modal
   const [productModalOpen, setProductModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<AdminProductSummaryDto | null>(null);
   const [prodName, setProdName] = useState("");
   const [prodSlug, setProdSlug] = useState("");
+  const [prodSlugTouched, setProdSlugTouched] = useState(false);
   const [prodBrand, setProdBrand] = useState("GEARVN");
   const [prodCategorySlug, setProdCategorySlug] = useState("ban-phim-co");
   const [prodBasePrice, setProdBasePrice] = useState("2990000");
   const [prodShortDesc, setProdShortDesc] = useState("");
+  const [prodImageUrlsText, setProdImageUrlsText] = useState("");
+  const [prodInitialStock, setProdInitialStock] = useState("10");
+  const [prodInitialVariantName, setProdInitialVariantName] = useState("Tiêu chuẩn");
   const [prodModelType, setProdModelType] = useState("NONE");
   const [prodIsCustom3D, setProdIsCustom3D] = useState(false);
   const [prodIsExp, setProdIsExp] = useState(true);
   const [prodStatus, setProdStatus] = useState("ACTIVE");
+
+  // Hard Delete Confirmation Modal
+  const [deleteTargetProduct, setDeleteTargetProduct] = useState<AdminProductSummaryDto | null>(null);
+  const [isDeletingProduct, setIsDeletingProduct] = useState(false);
+  const [deleteProductError, setDeleteProductError] = useState<string | null>(null);
+
+  // Inline Quick Category Creator inside Product Modal
+  const [quickCatOpen, setQuickCatOpen] = useState(false);
+  const [quickCatName, setQuickCatName] = useState("");
+  const [quickCatDesc, setQuickCatDesc] = useState("");
+  const [quickCatSaving, setQuickCatSaving] = useState(false);
+  const [quickCatError, setQuickCatError] = useState<string | null>(null);
 
   // Variant Create/Edit inline form
   const [addingVariantForProduct, setAddingVariantForProduct] = useState<string | null>(null);
@@ -95,10 +130,19 @@ export function AdminProductsClient() {
 
   const loadCategories = useCallback(async () => {
     try {
-      const cats = await apiFetch<CategoryDto[]>("/api/categories", { trackColdStart: false });
-      setCategories(cats);
+      const adminCats = await apiFetch<AdminCategoryDto[]>("/api/admin/categories", {
+        trackColdStart: false,
+      });
+      setCategories(adminCats);
     } catch {
-      // Ignore quietly
+      try {
+        const publicCats = await apiFetch<CategoryDto[]>("/api/categories", {
+          trackColdStart: false,
+        });
+        setCategories(publicCats.map((c) => ({ ...c, isActive: true })));
+      } catch {
+        // Ignore quietly
+      }
     }
   }, []);
 
@@ -168,38 +212,188 @@ export function AdminProductsClient() {
   useEffect(() => {
     if (activeTab === "products") {
       void loadProducts();
+    } else if (activeTab === "categories") {
+      void loadCategories();
     } else {
       void loadComponents();
     }
-  }, [activeTab, loadComponents, loadProducts]);
+  }, [activeTab, loadCategories, loadComponents, loadProducts]);
+
+  const openCreateCategoryModal = () => {
+    setEditingCategory(null);
+    setCatName("");
+    setCatSlug("");
+    setCatSlugTouched(false);
+    setCatDesc("");
+    setCatSortOrder("");
+    setCatIsActive(true);
+    setCategoryModalOpen(true);
+  };
+
+  const openEditCategoryModal = (cat: AdminCategoryDto) => {
+    setEditingCategory(cat);
+    setCatName(cat.name);
+    setCatSlug(cat.slug);
+    setCatSlugTouched(true);
+    setCatDesc(cat.description || "");
+    setCatSortOrder(String(cat.sortOrder));
+    setCatIsActive(cat.isActive);
+    setCategoryModalOpen(true);
+  };
+
+  const handleSaveCategory = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin) return;
+    setNotice(null);
+
+    try {
+      if (editingCategory) {
+        const req: UpdateAdminCategoryRequest = {
+          name: catName.trim(),
+          description: catDesc.trim() || null,
+          sortOrder: catSortOrder.trim() ? Number(catSortOrder) : null,
+          isActive: catIsActive,
+        };
+        await apiFetch<AdminCategoryDto>(`/api/admin/categories/${editingCategory.id}`, {
+          method: "PATCH",
+          body: JSON.stringify(req),
+        });
+        setNotice({ type: "success", text: `Đã cập nhật danh mục "${catName.trim()}".` });
+      } else {
+        const req: CreateAdminCategoryRequest = {
+          name: catName.trim(),
+          slug: catSlug.trim() || null,
+          description: catDesc.trim() || null,
+          sortOrder: catSortOrder.trim() ? Number(catSortOrder) : null,
+          isActive: catIsActive,
+        };
+        const created = await apiFetch<AdminCategoryDto>("/api/admin/categories", {
+          method: "POST",
+          body: JSON.stringify(req),
+        });
+        setNotice({
+          type: "success",
+          text: `Đã tạo danh mục mới "${created.name}" (${created.slug}).`,
+        });
+      }
+      setCategoryModalOpen(false);
+      await loadCategories();
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: err instanceof Error ? err.message : "Không thể lưu danh mục.",
+      });
+    }
+  };
+
+  const handleToggleCategoryActive = async (cat: AdminCategoryDto) => {
+    if (!isAdmin) return;
+    setNotice(null);
+    try {
+      if (cat.isActive) {
+        await apiFetch<void>(`/api/admin/categories/${cat.id}`, { method: "DELETE" });
+        setNotice({ type: "success", text: `Đã ẩn danh mục "${cat.name}".` });
+      } else {
+        await apiFetch<AdminCategoryDto>(`/api/admin/categories/${cat.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ isActive: true } satisfies UpdateAdminCategoryRequest),
+        });
+        setNotice({ type: "success", text: `Đã kích hoạt lại danh mục "${cat.name}".` });
+      }
+      await loadCategories();
+    } catch (err) {
+      setNotice({
+        type: "error",
+        text: err instanceof Error ? err.message : "Không thể cập nhật trạng thái danh mục.",
+      });
+    }
+  };
+
+  const handleQuickCreateCategory = async () => {
+    if (!isAdmin) return;
+    const trimmedName = quickCatName.trim();
+    if (!trimmedName) {
+      setQuickCatError("Vui lòng nhập tên danh mục mới (ví dụ: Găng tay).");
+      return;
+    }
+
+    setQuickCatSaving(true);
+    setQuickCatError(null);
+    try {
+      const created = await apiFetch<AdminCategoryDto>("/api/admin/categories", {
+        method: "POST",
+        body: JSON.stringify({
+          name: trimmedName,
+          slug: slugifyVi(trimmedName) || null,
+          description: quickCatDesc.trim() || null,
+          isActive: true,
+        } satisfies CreateAdminCategoryRequest),
+      });
+      await loadCategories();
+      setProdCategorySlug(created.slug);
+      setQuickCatName("");
+      setQuickCatDesc("");
+      setQuickCatOpen(false);
+      setNotice({
+        type: "success",
+        text: `Đã tạo và chọn danh mục mới "${created.name}" (${created.slug}).`,
+      });
+    } catch (err) {
+      setQuickCatError(
+        err instanceof Error ? err.message : "Không thể tạo danh mục mới.",
+      );
+    } finally {
+      setQuickCatSaving(false);
+    }
+  };
 
   const openCreateProductModal = () => {
+    const firstActiveCat = categories.find((c) => c.isActive) ?? categories[0];
     setEditingProduct(null);
     setProdName("");
     setProdSlug("");
+    setProdSlugTouched(false);
     setProdBrand("GEARVN");
-    setProdCategorySlug(categories[0]?.slug || "ban-phim-co");
-    setProdBasePrice("2990000");
+    setProdCategorySlug(firstActiveCat?.slug || "ban-phim-co");
+    setProdBasePrice("299000");
     setProdShortDesc("");
+    setProdImageUrlsText("");
+    setProdInitialStock("10");
+    setProdInitialVariantName("Tiêu chuẩn");
     setProdModelType("NONE");
     setProdIsCustom3D(false);
     setProdIsExp(true);
     setProdStatus("ACTIVE");
+    setQuickCatOpen(false);
+    setQuickCatName("");
+    setQuickCatDesc("");
+    setQuickCatError(null);
     setProductModalOpen(true);
   };
 
   const openEditProductModal = (prod: AdminProductSummaryDto) => {
+    const existingImages =
+      prod.imageUrls && prod.imageUrls.length > 0
+        ? prod.imageUrls
+        : prod.primaryImageUrl
+          ? [prod.primaryImageUrl]
+          : [];
     setEditingProduct(prod);
     setProdName(prod.name);
     setProdSlug(prod.slug);
+    setProdSlugTouched(true);
     setProdBrand(prod.brand);
     setProdCategorySlug(prod.categorySlug);
     setProdBasePrice(String(prod.basePrice));
     setProdShortDesc(prod.shortDesc || "");
-    setProdModelType(prod.model3DType);
-    setProdIsCustom3D(prod.isCustomizable3D);
+    setProdImageUrlsText(existingImages.join("\n"));
+    const normalizedModelType = prod.model3DType || "NONE";
+    setProdModelType(normalizedModelType);
+    setProdIsCustom3D(normalizedModelType !== "NONE" && prod.isCustomizable3D);
     setProdIsExp(prod.isExperienceable);
     setProdStatus(prod.status);
+    setQuickCatOpen(false);
+    setQuickCatError(null);
     setProductModalOpen(true);
   };
 
@@ -208,17 +402,26 @@ export function AdminProductsClient() {
     if (!isAdmin) return;
     setNotice(null);
 
+    const parsedImageUrls = prodImageUrlsText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+
+    const effectiveIsCustom3D = prodModelType !== "NONE" && prodIsCustom3D;
+
     try {
       if (editingProduct) {
         const req: UpdateAdminProductRequest = {
+          categorySlug: prodCategorySlug || null,
           name: prodName.trim(),
           brand: prodBrand.trim(),
           basePrice: Number(prodBasePrice) || 0,
           shortDesc: prodShortDesc.trim() || null,
-          isCustomizable3D: prodIsCustom3D,
+          isCustomizable3D: effectiveIsCustom3D,
           isExperienceable: prodIsExp,
           model3DType: prodModelType,
           status: prodStatus,
+          imageUrls: parsedImageUrls,
         };
         await apiFetch<AdminProductSummaryDto>(`/api/admin/products/${editingProduct.id}`, {
           method: "PATCH",
@@ -226,26 +429,34 @@ export function AdminProductsClient() {
         });
         setNotice({ type: "success", text: `Đã cập nhật sản phẩm ${prodName}.` });
       } else {
+        const normalizedSlug = prodSlug.trim() || slugifyVi(prodName);
+        const initialStockVal = Math.max(0, Number(prodInitialStock) || 0);
         const req: CreateAdminProductRequest = {
           categorySlug: prodCategorySlug,
           name: prodName.trim(),
-          slug: prodSlug.trim(),
+          slug: normalizedSlug,
           brand: prodBrand.trim(),
           basePrice: Number(prodBasePrice) || 0,
           shortDesc: prodShortDesc.trim() || null,
-          isCustomizable3D: prodIsCustom3D,
+          isCustomizable3D: effectiveIsCustom3D,
           isExperienceable: prodIsExp,
           model3DType: prodModelType,
           status: prodStatus,
+          imageUrls: parsedImageUrls.length > 0 ? parsedImageUrls : null,
+          initialStockQty: initialStockVal,
+          initialVariantName: prodInitialVariantName.trim() || "Tiêu chuẩn",
         };
         await apiFetch<AdminProductSummaryDto>("/api/admin/products", {
           method: "POST",
           body: JSON.stringify(req),
         });
-        setNotice({ type: "success", text: `Đã tạo sản phẩm mới ${prodName}.` });
+        setNotice({
+          type: "success",
+          text: `Đã tạo sản phẩm mới "${prodName.trim()}" (tồn kho mặc định: ${initialStockVal}).`,
+        });
       }
       setProductModalOpen(false);
-      await loadProducts();
+      await Promise.all([loadProducts(), loadCategories()]);
     } catch (err) {
       setNotice({
         type: "error",
@@ -254,17 +465,62 @@ export function AdminProductsClient() {
     }
   };
 
-  const handleArchiveProduct = async (prod: AdminProductSummaryDto) => {
+  const handleToggleArchiveProduct = async (prod: AdminProductSummaryDto) => {
     if (!isAdmin) return;
+    setNotice(null);
+    const nextStatus = prod.status === "ARCHIVED" ? "ACTIVE" : "ARCHIVED";
     try {
-      await apiFetch<void>(`/api/admin/products/${prod.id}`, { method: "DELETE" });
-      setNotice({ type: "success", text: `Đã lưu trữ (Archive) sản phẩm ${prod.name}.` });
-      await loadProducts();
+      await apiFetch<AdminProductSummaryDto>(`/api/admin/products/${prod.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ status: nextStatus } satisfies UpdateAdminProductRequest),
+      });
+      setNotice({
+        type: "success",
+        text:
+          nextStatus === "ARCHIVED"
+            ? `Đã lưu trữ (ẩn) sản phẩm "${prod.name}".`
+            : `Đã hiện lại sản phẩm "${prod.name}" (ACTIVE).`,
+      });
+      await Promise.all([loadProducts(), loadCategories()]);
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof Error ? err.message : "Không thể ẩn sản phẩm.",
+        text: err instanceof Error ? err.message : "Không thể cập nhật trạng thái sản phẩm.",
       });
+    }
+  };
+
+  const openHardDeleteModal = (prod: AdminProductSummaryDto) => {
+    setDeleteTargetProduct(prod);
+    setDeleteProductError(null);
+  };
+
+  const handleConfirmHardDeleteProduct = async () => {
+    if (!isAdmin || !deleteTargetProduct || isDeletingProduct) return;
+    setIsDeletingProduct(true);
+    setDeleteProductError(null);
+    setNotice(null);
+    try {
+      await apiFetch<void>(`/api/admin/products/${deleteTargetProduct.id}`, {
+        method: "DELETE",
+      });
+      const deletedName = deleteTargetProduct.name;
+      setDeleteTargetProduct(null);
+      setNotice({
+        type: "success",
+        text: `Đã xóa vĩnh viễn sản phẩm "${deletedName}" khỏi database và dọn file ảnh liên quan.`,
+      });
+      await Promise.all([loadProducts(), loadCategories()]);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Không thể xóa vĩnh viễn sản phẩm.";
+      setDeleteProductError(msg);
+      setNotice({
+        type: "error",
+        text: msg,
+      });
+    } finally {
+      setIsDeletingProduct(false);
     }
   };
 
@@ -409,6 +665,30 @@ export function AdminProductsClient() {
 
   const totalPages = useMemo(() => productsData?.totalPages ?? 1, [productsData]);
 
+  const selectableCategories = useMemo(
+    () =>
+      categories.filter(
+        (c) => c.isActive || (editingProduct && c.slug === editingProduct.categorySlug),
+      ),
+    [categories, editingProduct],
+  );
+
+  const previewImageUrl = useMemo(() => {
+    const firstLine = prodImageUrlsText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0);
+    if (
+      firstLine &&
+      (firstLine.startsWith("http://") ||
+        firstLine.startsWith("https://") ||
+        firstLine.startsWith("/"))
+    ) {
+      return firstLine;
+    }
+    return null;
+  }, [prodImageUrlsText]);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -440,7 +720,20 @@ export function AdminProductsClient() {
               : "border border-white/15 bg-[#131317] text-[#9E9A91]"
           }`}
         >
-          Sản phẩm & Biến thể
+          Sản phẩm &amp; Biến thể
+        </button>
+        <button
+          type="button"
+          data-testid="admin-tab-categories"
+          onClick={() => setActiveTab("categories")}
+          className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-xs font-semibold transition ${
+            activeTab === "categories"
+              ? "bg-[#D84A2E] text-[#F4F1EB]"
+              : "border border-white/15 bg-[#131317] text-[#9E9A91]"
+          }`}
+        >
+          <Tag className="h-3.5 w-3.5" />
+          <span>Danh mục ({categories.length})</span>
         </button>
         <button
           type="button"
@@ -542,22 +835,32 @@ export function AdminProductsClient() {
                     className="rounded-2xl border border-white/10 bg-[#131317] p-4"
                   >
                     <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-heading text-sm font-semibold">{prod.name}</span>
-                          <span className="font-mono-tech rounded bg-white/10 px-2 py-0.5 text-[10px]">
-                            {prod.status}
-                          </span>
-                          {prod.isCustomizable3D && (
-                            <span className="font-mono-tech rounded bg-[#D84A2E]/20 px-2 py-0.5 text-[10px] text-[#EA5A3D]">
-                              Studio 3D
+                      <div className="flex min-w-0 items-center gap-3">
+                        <img
+                          src={getFallbackProductImage(prod.slug, prod.primaryImageUrl)}
+                          alt={prod.name}
+                          className="h-12 w-14 shrink-0 rounded-xl border border-white/10 bg-[#0A0A0C] object-cover"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-heading text-sm font-semibold">{prod.name}</span>
+                            <span className="rounded border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-[#C89B6E]">
+                              {prod.categoryName}
                             </span>
-                          )}
+                            <span className="font-mono-tech rounded bg-white/10 px-2 py-0.5 text-[10px]">
+                              {prod.status}
+                            </span>
+                            {prod.isCustomizable3D && (
+                              <span className="font-mono-tech rounded bg-[#D84A2E]/20 px-2 py-0.5 text-[10px] text-[#EA5A3D]">
+                                Studio 3D
+                              </span>
+                            )}
+                          </div>
+                          <p className="font-mono-tech mt-1 text-xs text-[#9E9A91]">
+                            {prod.slug} · {formatVnd(prod.basePrice)} · Tồn: {prod.totalStockQty} ·{" "}
+                            {prod.variants.length} biến thể
+                          </p>
                         </div>
-                        <p className="font-mono-tech mt-1 text-xs text-[#9E9A91]">
-                          {prod.slug} · {formatVnd(prod.basePrice)} · Tồn: {prod.totalStockQty} ·{" "}
-                          {prod.variants.length} biến thể
-                        </p>
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2">
@@ -585,11 +888,34 @@ export function AdminProductsClient() {
                             </button>
                             <button
                               type="button"
-                              onClick={() => void handleArchiveProduct(prod)}
-                              className="inline-flex items-center gap-1 rounded-xl border border-red-400/35 px-3 py-1.5 text-xs text-red-200 hover:bg-red-500/15"
+                              data-testid={`admin-archive-product-${prod.slug}`}
+                              onClick={() => void handleToggleArchiveProduct(prod)}
+                              className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs ${
+                                prod.status === "ARCHIVED"
+                                  ? "border-emerald-400/35 text-emerald-300 hover:bg-emerald-500/15"
+                                  : "border-amber-400/35 text-amber-200 hover:bg-amber-500/15"
+                              }`}
                             >
-                              <Archive className="h-3.5 w-3.5" />
-                              <span>Ẩn</span>
+                              {prod.status === "ARCHIVED" ? (
+                                <>
+                                  <RotateCcw className="h-3.5 w-3.5" />
+                                  <span>Hiện lại</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Archive className="h-3.5 w-3.5" />
+                                  <span>Lưu trữ</span>
+                                </>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              data-testid={`admin-delete-product-${prod.slug}`}
+                              onClick={() => openHardDeleteModal(prod)}
+                              className="inline-flex items-center gap-1 rounded-xl border border-red-500/45 bg-red-500/10 px-3 py-1.5 text-xs font-medium text-red-200 hover:bg-red-500/20"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>Xóa vĩnh viễn</span>
                             </button>
                           </>
                         )}
@@ -776,7 +1102,96 @@ export function AdminProductsClient() {
         </div>
       )}
 
-      {/* TAB 2: 3D CUSTOM COMPONENTS */}
+      {/* TAB 2: CATEGORIES */}
+      {activeTab === "categories" && (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#131317] p-4">
+            <p className="text-xs text-[#9E9A91]">
+              Danh mục mới lưu trực tiếp vào bảng <code className="text-[#F4F1EB]">Categories</code>{" "}
+              và tự động xuất hiện trên trang Sản phẩm &amp; Trợ lý AI mà không cần đổi cấu trúc DB.
+            </p>
+            {isAdmin && (
+              <button
+                type="button"
+                data-testid="admin-create-category-btn"
+                onClick={openCreateCategoryModal}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-[#D84A2E] px-4 py-2 text-xs font-semibold text-[#F4F1EB] hover:bg-[#EA5A3D]"
+              >
+                <FolderPlus className="h-3.5 w-3.5" />
+                <span>Tạo danh mục mới</span>
+              </button>
+            )}
+          </div>
+
+          <div className="space-y-2.5">
+            {categories.map((cat) => (
+              <div
+                key={cat.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#131317] p-4 text-xs"
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-heading text-sm font-semibold text-[#F4F1EB]">
+                      {cat.name}
+                    </span>
+                    <span
+                      className={`font-mono-tech rounded px-2 py-0.5 text-[10px] ${
+                        cat.isActive
+                          ? "bg-emerald-400/15 text-emerald-300"
+                          : "bg-red-400/15 text-red-200"
+                      }`}
+                    >
+                      {cat.isActive ? "ACTIVE" : "INACTIVE"}
+                    </span>
+                  </div>
+                  <p className="font-mono-tech mt-1 text-[11px] text-[#9E9A91]">
+                    slug: {cat.slug} · Thứ tự: {cat.sortOrder} · {cat.productCount} sản phẩm đang bán
+                  </p>
+                  {cat.description && (
+                    <p className="mt-1 text-xs text-[#9E9A91]/90">{cat.description}</p>
+                  )}
+                </div>
+
+                {isAdmin && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openEditCategoryModal(cat)}
+                      className="inline-flex items-center gap-1 rounded-xl border border-white/15 px-3 py-1.5 text-xs hover:border-[#D84A2E]"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      <span>Sửa</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleToggleCategoryActive(cat)}
+                      className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs ${
+                        cat.isActive
+                          ? "border-red-400/35 text-red-200 hover:bg-red-500/15"
+                          : "border-emerald-400/35 text-emerald-300 hover:bg-emerald-500/15"
+                      }`}
+                    >
+                      {cat.isActive ? (
+                        <>
+                          <Archive className="h-3.5 w-3.5" />
+                          <span>Ẩn</span>
+                        </>
+                      ) : (
+                        <>
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          <span>Hiện lại</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: 3D CUSTOM COMPONENTS */}
       {activeTab === "components" && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#131317] p-4">
@@ -787,6 +1202,7 @@ export function AdminProductsClient() {
             >
               <option value="">Tất cả sản phẩm 3D</option>
               <option value="gearvn-k75-pro">GEARVN K-75 CNC Custom</option>
+              <option value="gearvn-k65-he">GEARVN K-65 Hall Effect</option>
               <option value="gearvn-arc-01">GEARVN ARC-01 Titanium</option>
               <option value="gearvn-m1-pro">GEARVN M1 Pro 8K</option>
             </select>
@@ -910,10 +1326,10 @@ export function AdminProductsClient() {
 
       {/* Product Create / Edit Modal */}
       {productModalOpen && isAdmin && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/75 p-4">
           <form
             onSubmit={(e) => void handleSaveProduct(e)}
-            className="w-full max-w-lg space-y-4 rounded-3xl border border-white/15 bg-[#131317] p-6"
+            className="my-auto max-h-[92vh] w-full max-w-xl space-y-4 overflow-y-auto rounded-3xl border border-white/15 bg-[#131317] p-6"
           >
             <div className="flex items-center justify-between">
               <h2 className="font-heading text-lg font-bold">
@@ -928,16 +1344,25 @@ export function AdminProductsClient() {
               <input
                 required
                 value={prodName}
-                onChange={(e) => setProdName(e.target.value)}
-                placeholder="Tên sản phẩm *"
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setProdName(val);
+                  if (!editingProduct && !prodSlugTouched) {
+                    setProdSlug(slugifyVi(val));
+                  }
+                }}
+                placeholder="Tên sản phẩm * (vd: Găng tay Gaming)"
                 className="rounded-xl border border-white/15 bg-[#0A0A0C] px-3 py-2 text-xs"
               />
               <input
                 required
                 disabled={Boolean(editingProduct)}
                 value={prodSlug}
-                onChange={(e) => setProdSlug(e.target.value)}
-                placeholder="Slug (vd: gearvn-m2)"
+                onChange={(e) => {
+                  setProdSlugTouched(true);
+                  setProdSlug(e.target.value);
+                }}
+                placeholder="Slug (tự tạo: gang-tay-gaming)"
                 className="rounded-xl border border-white/15 bg-[#0A0A0C] px-3 py-2 text-xs disabled:opacity-50"
               />
               <input
@@ -947,21 +1372,36 @@ export function AdminProductsClient() {
                 placeholder="Thương hiệu"
                 className="rounded-xl border border-white/15 bg-[#0A0A0C] px-3 py-2 text-xs"
               />
-              <select
-                disabled={Boolean(editingProduct)}
-                value={prodCategorySlug}
-                onChange={(e) => setProdCategorySlug(e.target.value)}
-                className="rounded-xl border border-white/15 bg-[#0A0A0C] px-3 py-2 text-xs disabled:opacity-50"
-              >
-                {categories.map((cat) => (
-                  <option key={cat.id} value={cat.slug}>
-                    {cat.name}
-                  </option>
-                ))}
-              </select>
+              <div className="flex gap-1.5">
+                <select
+                  value={prodCategorySlug}
+                  onChange={(e) => setProdCategorySlug(e.target.value)}
+                  className="min-w-0 flex-1 rounded-xl border border-white/15 bg-[#0A0A0C] px-3 py-2 text-xs"
+                >
+                  {selectableCategories.map((cat) => (
+                    <option key={cat.id} value={cat.slug}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  data-testid="quick-create-category-toggle"
+                  onClick={() => {
+                    setQuickCatOpen((prev) => !prev);
+                    setQuickCatError(null);
+                  }}
+                  title="Tạo danh mục mới ngay tại đây"
+                  className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#D84A2E]/50 bg-[#D84A2E]/15 px-2.5 py-2 text-[11px] font-semibold text-[#F4F1EB] hover:bg-[#D84A2E]/30"
+                >
+                  <FolderPlus className="h-3.5 w-3.5 text-[#EA5A3D]" />
+                  <span>+ Mới</span>
+                </button>
+              </div>
               <input
                 required
                 type="number"
+                min={0}
                 value={prodBasePrice}
                 onChange={(e) => setProdBasePrice(e.target.value)}
                 placeholder="Giá cơ bản (VNĐ)"
@@ -969,15 +1409,67 @@ export function AdminProductsClient() {
               />
               <select
                 value={prodModelType}
-                onChange={(e) => setProdModelType(e.target.value)}
+                onChange={(e) => {
+                  const nextModel = e.target.value;
+                  setProdModelType(nextModel);
+                  if (nextModel === "NONE") {
+                    setProdIsCustom3D(false);
+                  }
+                }}
                 className="rounded-xl border border-white/15 bg-[#0A0A0C] px-3 py-2 text-xs"
               >
-                <option value="NONE">NONE</option>
+                <option value="NONE">NONE (Không dùng 3D)</option>
                 <option value="KEYBOARD_75">KEYBOARD_75</option>
+                <option value="KEYBOARD_65">KEYBOARD_65</option>
                 <option value="HEADPHONE_ARC">HEADPHONE_ARC</option>
                 <option value="MOUSE_PRO">MOUSE_PRO</option>
               </select>
             </div>
+
+            {quickCatOpen && (
+              <div className="space-y-2 rounded-2xl border border-[#D84A2E]/40 bg-[#0A0A0C] p-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-mono-tech text-[11px] uppercase text-[#C89B6E]">
+                    Tạo nhanh danh mục mới
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setQuickCatOpen(false)}
+                    className="text-xs text-[#9E9A91] hover:text-[#F4F1EB]"
+                  >
+                    Đóng
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <input
+                    value={quickCatName}
+                    onChange={(e) => setQuickCatName(e.target.value)}
+                    placeholder="Tên danh mục (vd: Găng tay)"
+                    className="rounded-xl border border-white/15 bg-[#131317] px-3 py-2 text-xs"
+                  />
+                  <input
+                    value={quickCatDesc}
+                    onChange={(e) => setQuickCatDesc(e.target.value)}
+                    placeholder="Mô tả ngắn (không bắt buộc)"
+                    className="rounded-xl border border-white/15 bg-[#131317] px-3 py-2 text-xs"
+                  />
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono-tech text-[11px] text-[#9E9A91]">
+                    Slug dự kiến: {slugifyVi(quickCatName) || "—"}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={quickCatSaving}
+                    onClick={() => void handleQuickCreateCategory()}
+                    className="rounded-xl bg-[#D84A2E] px-3.5 py-1.5 text-xs font-semibold text-[#F4F1EB] hover:bg-[#EA5A3D] disabled:opacity-50"
+                  >
+                    {quickCatSaving ? "Đang tạo..." : "Tạo & Chọn danh mục"}
+                  </button>
+                </div>
+                {quickCatError && <p className="text-[11px] text-red-300">{quickCatError}</p>}
+              </div>
+            )}
 
             <input
               value={prodShortDesc}
@@ -986,32 +1478,95 @@ export function AdminProductsClient() {
               className="w-full rounded-xl border border-white/15 bg-[#0A0A0C] px-3 py-2 text-xs"
             />
 
-            <div className="flex flex-wrap items-center gap-4 text-xs">
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={prodIsCustom3D}
-                  onChange={(e) => setProdIsCustom3D(e.target.checked)}
-                />
-                <span>Hỗ trợ Studio 3D</span>
+            <div className="space-y-2">
+              <label className="flex items-center gap-1.5 text-[11px] font-medium text-[#9E9A91]">
+                <ImageIcon className="h-3.5 w-3.5 text-[#C89B6E]" />
+                <span>URL ảnh sản phẩm (mỗi dòng 1 link https://... hoặc /images/...)</span>
               </label>
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={prodIsExp}
-                  onChange={(e) => setProdIsExp(e.target.checked)}
-                />
-                <span>Cho phép thử Showroom</span>
-              </label>
-              <select
-                value={prodStatus}
-                onChange={(e) => setProdStatus(e.target.value)}
-                className="rounded-lg border border-white/15 bg-[#0A0A0C] px-2.5 py-1 text-xs"
-              >
-                <option value="ACTIVE">ACTIVE</option>
-                <option value="DRAFT">DRAFT</option>
-                <option value="ARCHIVED">ARCHIVED</option>
-              </select>
+              <textarea
+                rows={2}
+                value={prodImageUrlsText}
+                onChange={(e) => setProdImageUrlsText(e.target.value)}
+                placeholder="https://... hoặc /images/products/..."
+                className="w-full rounded-xl border border-white/15 bg-[#0A0A0C] px-3 py-2 text-xs text-[#F4F1EB]"
+              />
+              {previewImageUrl && (
+                <div className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#0A0A0C] p-2">
+                  <img
+                    src={previewImageUrl}
+                    alt="Xem trước ảnh chính"
+                    className="h-12 w-16 rounded-lg object-cover"
+                  />
+                  <span className="truncate font-mono-tech text-[11px] text-[#9E9A91]">
+                    Ảnh chính: {previewImageUrl}
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {!editingProduct && (
+              <div className="grid grid-cols-1 gap-3 rounded-2xl border border-white/10 bg-[#0A0A0C]/70 p-3 sm:grid-cols-2">
+                <label className="space-y-1 text-[11px] text-[#9E9A91]">
+                  <span>Tồn kho ban đầu (tạo sẵn biến thể bán ngay)</span>
+                  <input
+                    type="number"
+                    min={0}
+                    value={prodInitialStock}
+                    onChange={(e) => setProdInitialStock(e.target.value)}
+                    className="w-full rounded-xl border border-white/15 bg-[#131317] px-3 py-1.5 text-xs text-[#F4F1EB]"
+                  />
+                </label>
+                <label className="space-y-1 text-[11px] text-[#9E9A91]">
+                  <span>Tên phiên bản mặc định</span>
+                  <input
+                    value={prodInitialVariantName}
+                    onChange={(e) => setProdInitialVariantName(e.target.value)}
+                    placeholder="Tiêu chuẩn / Size M..."
+                    className="w-full rounded-xl border border-white/15 bg-[#131317] px-3 py-1.5 text-xs text-[#F4F1EB]"
+                  />
+                </label>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-4 text-xs">
+                <label
+                  className={`flex items-center gap-2 ${
+                    prodModelType === "NONE" ? "cursor-not-allowed text-[#9E9A91]" : ""
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    disabled={prodModelType === "NONE"}
+                    checked={prodModelType !== "NONE" && prodIsCustom3D}
+                    onChange={(e) => setProdIsCustom3D(e.target.checked)}
+                    className="disabled:cursor-not-allowed disabled:opacity-50"
+                  />
+                  <span>Hỗ trợ Studio 3D</span>
+                </label>
+                <label className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={prodIsExp}
+                    onChange={(e) => setProdIsExp(e.target.checked)}
+                  />
+                  <span>Cho phép thử Showroom</span>
+                </label>
+                <select
+                  value={prodStatus}
+                  onChange={(e) => setProdStatus(e.target.value)}
+                  className="rounded-lg border border-white/15 bg-[#0A0A0C] px-2.5 py-1 text-xs"
+                >
+                  <option value="ACTIVE">ACTIVE</option>
+                  <option value="DRAFT">DRAFT</option>
+                  <option value="ARCHIVED">ARCHIVED</option>
+                </select>
+              </div>
+              {prodModelType === "NONE" && (
+                <p className="text-[11px] text-[#9E9A91]">
+                  Chọn mô hình 3D hợp lệ (khác <span className="font-mono-tech">NONE</span>) để bật Studio 3D.
+                </p>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
@@ -1030,6 +1585,184 @@ export function AdminProductsClient() {
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Category Create / Edit Modal */}
+      {categoryModalOpen && isAdmin && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4">
+          <form
+            onSubmit={(e) => void handleSaveCategory(e)}
+            className="w-full max-w-md space-y-3 rounded-3xl border border-white/15 bg-[#131317] p-6"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="font-heading text-lg font-bold">
+                {editingCategory ? "Cập nhật Danh mục" : "Tạo Danh mục mới"}
+              </h2>
+              <button type="button" onClick={() => setCategoryModalOpen(false)}>
+                <X className="h-5 w-5 text-[#9E9A91]" />
+              </button>
+            </div>
+
+            <input
+              required
+              value={catName}
+              onChange={(e) => {
+                const val = e.target.value;
+                setCatName(val);
+                if (!editingCategory && !catSlugTouched) {
+                  setCatSlug(slugifyVi(val));
+                }
+              }}
+              placeholder="Tên danh mục * (vd: Găng tay)"
+              className="w-full rounded-xl border border-white/15 bg-[#0A0A0C] px-3 py-2 text-xs"
+            />
+            <input
+              disabled={Boolean(editingCategory)}
+              value={catSlug}
+              onChange={(e) => {
+                setCatSlugTouched(true);
+                setCatSlug(e.target.value);
+              }}
+              placeholder="Slug (tự tạo: gang-tay)"
+              className="w-full rounded-xl border border-white/15 bg-[#0A0A0C] px-3 py-2 text-xs disabled:opacity-50"
+            />
+            <input
+              value={catDesc}
+              onChange={(e) => setCatDesc(e.target.value)}
+              placeholder="Mô tả ngắn (không bắt buộc)"
+              className="w-full rounded-xl border border-white/15 bg-[#0A0A0C] px-3 py-2 text-xs"
+            />
+            <div className="flex items-center justify-between gap-3">
+              <input
+                type="number"
+                value={catSortOrder}
+                onChange={(e) => setCatSortOrder(e.target.value)}
+                placeholder="Thứ tự (bỏ trống = tự tăng)"
+                className="w-44 rounded-xl border border-white/15 bg-[#0A0A0C] px-3 py-2 text-xs"
+              />
+              <label className="flex items-center gap-2 text-xs">
+                <input
+                  type="checkbox"
+                  checked={catIsActive}
+                  onChange={(e) => setCatIsActive(e.target.checked)}
+                />
+                <span>Hiển thị công khai</span>
+              </label>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setCategoryModalOpen(false)}
+                className="rounded-xl border border-white/15 px-4 py-2 text-xs"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                className="rounded-xl bg-[#D84A2E] px-5 py-2 text-xs font-semibold"
+              >
+                Lưu danh mục
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Hard Delete Product Confirmation Modal */}
+      {deleteTargetProduct && isAdmin && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4"
+          role="dialog"
+          aria-modal="true"
+          data-testid="hard-delete-product-modal"
+        >
+          <div className="w-full max-w-md space-y-4 rounded-3xl border border-red-500/35 bg-[#131317] p-6 text-[#F4F1EB] shadow-2xl">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-red-500/20 text-red-300">
+                  <AlertTriangle className="h-5 w-5" />
+                </span>
+                <div>
+                  <h2 className="font-heading text-base font-bold text-red-200">
+                    Xóa vĩnh viễn sản phẩm?
+                  </h2>
+                  <p className="font-mono-tech text-[11px] text-[#9E9A91]">
+                    {deleteTargetProduct.slug}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isDeletingProduct}
+                onClick={() => setDeleteTargetProduct(null)}
+              >
+                <X className="h-5 w-5 text-[#9E9A91]" />
+              </button>
+            </div>
+
+            <div className="space-y-2 rounded-2xl border border-white/10 bg-[#0A0A0C] p-3.5 text-xs leading-relaxed text-[#F4F1EB]/90">
+              <p>
+                Bạn chuẩn bị xóa vĩnh viễn sản phẩm{" "}
+                <strong className="text-white">{deleteTargetProduct.name}</strong> khỏi
+                SQL Server Database.
+              </p>
+              <p className="text-[#9E9A91]">
+                Thao tác này sẽ xóa sạch: biến thể, ảnh sản phẩm (gồm file ảnh cục bộ không
+                dùng chung), cấu hình 3D, giỏ hàng, lịch thử và đánh giá liên quan.{" "}
+                <strong className="text-red-300">Không thể hoàn tác.</strong>
+              </p>
+            </div>
+
+            {deleteProductError && (
+              <div
+                role="alert"
+                data-testid="hard-delete-product-error"
+                className="space-y-2.5 rounded-2xl border border-red-400/40 bg-red-500/15 p-3.5 text-xs text-red-200"
+              >
+                <p>{deleteProductError}</p>
+                {deleteTargetProduct.status !== "ARCHIVED" && (
+                  <button
+                    type="button"
+                    data-testid="hard-delete-fallback-archive-btn"
+                    onClick={async () => {
+                      const target = deleteTargetProduct;
+                      setDeleteTargetProduct(null);
+                      await handleToggleArchiveProduct(target);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/45 bg-amber-500/20 px-3 py-1.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/30"
+                  >
+                    <Archive className="h-3.5 w-3.5" />
+                    <span>Chuyển sang Lưu trữ (ẩn sản phẩm)</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isDeletingProduct}
+                onClick={() => setDeleteTargetProduct(null)}
+                className="rounded-xl border border-white/15 px-4 py-2 text-xs text-[#F4F1EB] hover:border-white/30 disabled:opacity-50"
+              >
+                Hủy
+              </button>
+              <button
+                type="button"
+                data-testid="confirm-hard-delete-product-btn"
+                disabled={isDeletingProduct}
+                onClick={() => void handleConfirmHardDeleteProduct()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-500 disabled:opacity-60"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>
+                  {isDeletingProduct ? "Đang xóa..." : "Xác nhận xóa vĩnh viễn"}
+                </span>
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

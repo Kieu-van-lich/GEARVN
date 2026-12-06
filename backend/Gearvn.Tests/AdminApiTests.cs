@@ -8,6 +8,7 @@ using Gearvn.Core.DTOs.Catalog;
 using Gearvn.Core.DTOs.Commerce;
 using Gearvn.Core.DTOs.Customizer;
 using Gearvn.Core.DTOs.Showroom;
+using Gearvn.Core.Entities;
 using Gearvn.Infrastructure.Data;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -134,13 +135,24 @@ public class AdminApiTests
         Assert.Equal(680_000, updatedComp!.PriceDelta);
         Assert.Equal(42, updatedComp.StockQty);
 
-        // Soft-archive product -> hidden from public GET /api/products
-        var archiveResp = await adminClient.DeleteAsync($"/api/admin/products/{created.Id}");
-        Assert.Equal(HttpStatusCode.NoContent, archiveResp.StatusCode);
+        // Soft-archive product via PATCH -> hidden from public GET /api/products
+        var archiveResp = await adminClient.PatchAsJsonAsync(
+            $"/api/admin/products/{created.Id}",
+            new UpdateAdminProductRequest { Status = "ARCHIVED" });
+        Assert.Equal(HttpStatusCode.OK, archiveResp.StatusCode);
 
         var publicSearch = await adminClient.GetFromJsonAsync<PagedResult<ProductSummaryDto>>(
             "/api/products?search=gearvn-pro-studio-pad", JsonOptions);
         Assert.Empty(publicSearch!.Items);
+
+        // Reactivate via PATCH -> visible again
+        var restoreResp = await adminClient.PatchAsJsonAsync(
+            $"/api/admin/products/{created.Id}",
+            new UpdateAdminProductRequest { Status = "ACTIVE" });
+        Assert.Equal(HttpStatusCode.OK, restoreResp.StatusCode);
+        var publicAfterRestore = await adminClient.GetFromJsonAsync<PagedResult<ProductSummaryDto>>(
+            "/api/products?search=gearvn-pro-studio-pad", JsonOptions);
+        Assert.Single(publicAfterRestore!.Items);
     }
 
     [Fact]
@@ -391,6 +403,483 @@ public class AdminApiTests
         Assert.Contains(overview.LowStockAlerts, a => a.Type == "VARIANT" && a.Code == "GVN-K75-EWH" && a.StockQty == 2);
         Assert.Contains(overview.LowStockAlerts, a => a.Type == "COMPONENT" && a.Code == "hp-m-sage" && a.StockQty == 3);
         Assert.Contains(overview.TopCustomComponents, c => c.Code == "sw-oilking" && c.TimesUsed >= 1);
+    }
+
+    [Fact]
+    public async Task AdminDynamicCategoryAndProduct_GlovesScenario_WorksEndToEndWithoutSchemaChanges()
+    {
+        using var factory = await CreateSeededFactoryAsync();
+        using var customerClient = await CreateAuthenticatedClientAsync(factory, "customer@gearvn.vn", "Customer@123!");
+        using var staffClient = await CreateAuthenticatedClientAsync(factory, "staff@gearvn.vn", "Staff@123!");
+        using var adminClient = await CreateAuthenticatedClientAsync(factory, "admin@gearvn.vn", "Admin@123!");
+
+        // RBAC checks on /api/admin/categories
+        Assert.Equal(HttpStatusCode.Forbidden, (await customerClient.GetAsync("/api/admin/categories")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await staffClient.GetAsync("/api/admin/categories")).StatusCode);
+        var staffCreateCat = await staffClient.PostAsJsonAsync("/api/admin/categories", new CreateAdminCategoryRequest
+        {
+            Name = "Găng tay"
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, staffCreateCat.StatusCode);
+
+        // 1. Admin creates a brand new category outside the 5 seeded ones (auto Vietnamese slug)
+        var createCatResp = await adminClient.PostAsJsonAsync("/api/admin/categories", new CreateAdminCategoryRequest
+        {
+            Name = "Găng tay",
+            Description = "Găng tay trượt chuột esports giảm ma sát cổ tay"
+        });
+        Assert.Equal(HttpStatusCode.Created, createCatResp.StatusCode);
+        var createdCat = await createCatResp.Content.ReadFromJsonAsync<AdminCategoryDto>(JsonOptions);
+        Assert.NotNull(createdCat);
+        Assert.Equal("gang-tay", createdCat.Slug);
+        Assert.Equal("Găng tay", createdCat.Name);
+        Assert.True(createdCat.IsActive);
+        Assert.True(createdCat.SortOrder >= 6);
+
+        // Duplicate category slug -> 409 Conflict
+        var dupCatResp = await adminClient.PostAsJsonAsync("/api/admin/categories", new CreateAdminCategoryRequest
+        {
+            Name = "Găng tay"
+        });
+        Assert.Equal(HttpStatusCode.Conflict, dupCatResp.StatusCode);
+
+        // Invalid SpecsJson -> 400 BadRequest (protects SQL Server JSON_VALUE computed columns)
+        var badSpecsResp = await adminClient.PostAsJsonAsync("/api/admin/products", new CreateAdminProductRequest
+        {
+            CategorySlug = "gang-tay",
+            Name = "Găng tay lỗi JSON",
+            Slug = "gang-tay-loi-json",
+            Brand = "GEARVN",
+            BasePrice = 199_000,
+            SpecsJson = "{invalid-json"
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, badSpecsResp.StatusCode);
+
+        // 2. Admin creates "Găng tay Gaming" under "gang-tay" with image URL + initial default stock
+        var createProdResp = await adminClient.PostAsJsonAsync("/api/admin/products", new CreateAdminProductRequest
+        {
+            CategorySlug = "gang-tay",
+            Name = "Găng tay Gaming",
+            Slug = "gang-tay-gaming",
+            Brand = "GEARVN Esports",
+            BasePrice = 249_000,
+            ShortDesc = "Vải sợi carbon siêu trượt, thoáng khí cho tuyển thủ FPS.",
+            SpecsJson = "{\"material\":\"Vải sợi carbon\",\"size\":\"M / L\"}",
+            IsCustomizable3D = false,
+            IsExperienceable = true,
+            Model3DType = "NONE",
+            Status = "ACTIVE",
+            ImageUrls = ["https://cdn.example.com/gearvn-gaming-gloves.webp"],
+            InitialStockQty = 12,
+            InitialVariantName = "Size M - Đen"
+        });
+        Assert.Equal(HttpStatusCode.Created, createProdResp.StatusCode);
+        var createdProd = await createProdResp.Content.ReadFromJsonAsync<AdminProductSummaryDto>(JsonOptions);
+        Assert.NotNull(createdProd);
+        Assert.Equal("gang-tay", createdProd.CategorySlug);
+        Assert.Equal("Găng tay", createdProd.CategoryName);
+        Assert.Equal(12, createdProd.TotalStockQty);
+        Assert.Single(createdProd.Variants);
+        Assert.Equal("Size M - Đen", createdProd.Variants[0].Name);
+        Assert.Equal("https://cdn.example.com/gearvn-gaming-gloves.webp", createdProd.PrimaryImageUrl);
+        Assert.Single(createdProd.ImageUrls);
+
+        // 3. Public catalog endpoints immediately reflect the new category and product
+        var publicCategories = await customerClient.GetFromJsonAsync<List<CategoryDto>>("/api/categories", JsonOptions);
+        var glovesCat = publicCategories!.Single(c => c.Slug == "gang-tay");
+        Assert.Equal(1, glovesCat.ProductCount);
+
+        var filteredProducts = await customerClient.GetFromJsonAsync<PagedResult<ProductSummaryDto>>(
+            "/api/products?categorySlug=gang-tay", JsonOptions);
+        Assert.Single(filteredProducts!.Items);
+        Assert.Equal("gang-tay-gaming", filteredProducts.Items[0].Slug);
+        Assert.Equal("https://cdn.example.com/gearvn-gaming-gloves.webp", filteredProducts.Items[0].PrimaryImageUrl);
+        Assert.Equal(12, filteredProducts.Items[0].TotalStockQty);
+
+        var detail = await customerClient.GetFromJsonAsync<ProductDetailDto>(
+            "/api/products/gang-tay-gaming", JsonOptions);
+        Assert.NotNull(detail);
+        Assert.Single(detail.Variants);
+        Assert.Single(detail.Images);
+
+        // 4. Customer can purchase the auto-created default variant end-to-end
+        var orderResp = await customerClient.PostAsJsonAsync("/api/orders", new CreateOrderRequest
+        {
+            ShippingAddress = SampleAddress(),
+            GuestEmail = "gloves.buyer@gearvn.vn",
+            PaymentMethod = "COD",
+            Items = [new CreateOrderItemRequest { VariantId = detail.Variants[0].Id, Quantity = 1 }]
+        });
+        Assert.Equal(HttpStatusCode.Created, orderResp.StatusCode);
+
+        var detailAfterOrder = await customerClient.GetFromJsonAsync<ProductDetailDto>(
+            "/api/products/gang-tay-gaming", JsonOptions);
+        Assert.Equal(11, detailAfterOrder!.Variants[0].StockQty);
+
+        // 5. Soft-deactivate & reactivate category cleanly without affecting orders/products
+        var hideResp = await adminClient.DeleteAsync($"/api/admin/categories/{createdCat.Id}");
+        Assert.Equal(HttpStatusCode.NoContent, hideResp.StatusCode);
+        var publicAfterHide = await customerClient.GetFromJsonAsync<List<CategoryDto>>("/api/categories", JsonOptions);
+        Assert.DoesNotContain(publicAfterHide!, c => c.Slug == "gang-tay");
+
+        var reactivateResp = await adminClient.PatchAsJsonAsync(
+            $"/api/admin/categories/{createdCat.Id}",
+            new UpdateAdminCategoryRequest { IsActive = true, Name = "Găng tay Esports" });
+        Assert.Equal(HttpStatusCode.OK, reactivateResp.StatusCode);
+        var reactivated = await reactivateResp.Content.ReadFromJsonAsync<AdminCategoryDto>(JsonOptions);
+        Assert.True(reactivated!.IsActive);
+        Assert.Equal("Găng tay Esports", reactivated.Name);
+    }
+
+    [Fact]
+    public async Task AdminCatalog_BlocksStudio3DWhenModelIsNoneAndAllowsKeyboard65()
+    {
+        using var factory = await CreateSeededFactoryAsync();
+        using var adminClient = await CreateAuthenticatedClientAsync(factory, "admin@gearvn.vn", "Admin@123!");
+
+        // 1. Create product with IsCustomizable3D = true & Model3DType = "NONE" -> 400 BadRequest
+        var noneWith3dResp = await adminClient.PostAsJsonAsync("/api/admin/products", new CreateAdminProductRequest
+        {
+            CategorySlug = "lot-chuot",
+            Name = "Lót chuột bật nhầm 3D",
+            Slug = "lot-chuot-bat-nham-3d",
+            Brand = "GEARVN",
+            BasePrice = 350_000,
+            IsCustomizable3D = true,
+            Model3DType = "NONE",
+            Status = "ACTIVE"
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, noneWith3dResp.StatusCode);
+        var noneWith3dBody = await noneWith3dResp.Content.ReadAsStringAsync();
+        Assert.Contains("Sản phẩm chỉ có thể bật Studio 3D khi đã chọn mô hình 3D hợp lệ (khác NONE).", noneWith3dBody);
+
+        // 2. Create product with invalid Model3DType -> 400 BadRequest
+        var invalidModelResp = await adminClient.PostAsJsonAsync("/api/admin/products", new CreateAdminProductRequest
+        {
+            CategorySlug = "ban-phim-co",
+            Name = "Bàn phím model lạ",
+            Slug = "ban-phim-model-la",
+            Brand = "GEARVN",
+            BasePrice = 1_200_000,
+            IsCustomizable3D = true,
+            Model3DType = "UNKNOWN_MODEL",
+            Status = "ACTIVE"
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, invalidModelResp.StatusCode);
+
+        // 3. Create product with Model3DType = "KEYBOARD_65" & IsCustomizable3D = true -> 201 Created
+        var k65Resp = await adminClient.PostAsJsonAsync("/api/admin/products", new CreateAdminProductRequest
+        {
+            CategorySlug = "ban-phim-co",
+            Name = "GEARVN K-65 Custom Test",
+            Slug = "gearvn-k65-custom-test",
+            Brand = "GEARVN Esports",
+            BasePrice = 1_850_000,
+            IsCustomizable3D = true,
+            IsExperienceable = true,
+            Model3DType = "KEYBOARD_65",
+            Status = "ACTIVE"
+        });
+        Assert.Equal(HttpStatusCode.Created, k65Resp.StatusCode);
+        var createdK65 = await k65Resp.Content.ReadFromJsonAsync<AdminProductSummaryDto>(JsonOptions);
+        Assert.NotNull(createdK65);
+        Assert.Equal("KEYBOARD_65", createdK65.Model3DType);
+        Assert.True(createdK65.IsCustomizable3D);
+
+        // 4. Update product to Model3DType = "NONE" while still IsCustomizable3D = true -> 400 BadRequest
+        var patchNoneWhile3d = await adminClient.PatchAsJsonAsync(
+            $"/api/admin/products/{createdK65.Id}",
+            new UpdateAdminProductRequest { Model3DType = "NONE" });
+        Assert.Equal(HttpStatusCode.BadRequest, patchNoneWhile3d.StatusCode);
+        var patchNoneBody = await patchNoneWhile3d.Content.ReadAsStringAsync();
+        Assert.Contains("Sản phẩm chỉ có thể bật Studio 3D khi đã chọn mô hình 3D hợp lệ (khác NONE).", patchNoneBody);
+
+        // 5. Update product with invalid Model3DType -> 400 BadRequest
+        var patchInvalidModel = await adminClient.PatchAsJsonAsync(
+            $"/api/admin/products/{createdK65.Id}",
+            new UpdateAdminProductRequest { Model3DType = "KEYBOARD_99" });
+        Assert.Equal(HttpStatusCode.BadRequest, patchInvalidModel.StatusCode);
+
+        // 6. Update product to Model3DType = "NONE" AND IsCustomizable3D = false -> 200 OK
+        var patchDisableBoth = await adminClient.PatchAsJsonAsync(
+            $"/api/admin/products/{createdK65.Id}",
+            new UpdateAdminProductRequest { Model3DType = "NONE", IsCustomizable3D = false });
+        Assert.Equal(HttpStatusCode.OK, patchDisableBoth.StatusCode);
+        var updatedNone = await patchDisableBoth.Content.ReadFromJsonAsync<AdminProductSummaryDto>(JsonOptions);
+        Assert.NotNull(updatedNone);
+        Assert.Equal("NONE", updatedNone.Model3DType);
+        Assert.False(updatedNone.IsCustomizable3D);
+
+        // 7. Re-enabling IsCustomizable3D = true while Model3DType = "NONE" -> 400 BadRequest
+        var patchEnableWhileNone = await adminClient.PatchAsJsonAsync(
+            $"/api/admin/products/{createdK65.Id}",
+            new UpdateAdminProductRequest { IsCustomizable3D = true });
+        Assert.Equal(HttpStatusCode.BadRequest, patchEnableWhileNone.StatusCode);
+    }
+
+    [Fact]
+    public async Task AdminHardDeleteProduct_DeletesAllChildRowsAndLocalImagesSafely()
+    {
+        using var factory = await CreateSeededFactoryAsync();
+        using var adminClient = await CreateAuthenticatedClientAsync(factory, "admin@gearvn.vn", "Admin@123!");
+
+        var productsImagesRoot = LocateFrontendProductsImagesRoot();
+        var tempFolderName = $"_xunit-hard-delete-test-{Guid.NewGuid():N}";
+        var tempDir = Path.Combine(productsImagesRoot, tempFolderName);
+        Directory.CreateDirectory(tempDir);
+
+        var exclusiveFile = Path.Combine(tempDir, "exclusive.webp");
+        var savedPreviewFile = Path.Combine(tempDir, "saved-preview.webp");
+        var sharedFile = Path.Combine(tempDir, "shared.webp");
+        var placeholderFile = Path.Combine(productsImagesRoot, "placeholder-gear.svg");
+
+        try
+        {
+            await File.WriteAllBytesAsync(exclusiveFile, [0x52, 0x49, 0x46, 0x46]);
+            await File.WriteAllBytesAsync(savedPreviewFile, [0x52, 0x49, 0x46, 0x46]);
+            await File.WriteAllBytesAsync(sharedFile, [0x52, 0x49, 0x46, 0x46]);
+            Assert.True(File.Exists(exclusiveFile));
+            Assert.True(File.Exists(savedPreviewFile));
+            Assert.True(File.Exists(sharedFile));
+            Assert.True(File.Exists(placeholderFile));
+
+            var exclusiveUrl = $"/images/products/{tempFolderName}/exclusive.webp";
+            var savedPreviewUrl = $"/images/products/{tempFolderName}/saved-preview.webp";
+            var sharedUrl = $"/images/products/{tempFolderName}/shared.webp";
+
+            // Product 1: has exclusive image, shared image, and protected placeholder image
+            var p1Resp = await adminClient.PostAsJsonAsync("/api/admin/products", new CreateAdminProductRequest
+            {
+                CategorySlug = "lot-chuot",
+                Name = "XUnit Hard Delete Target 1",
+                Slug = "xunit-hard-delete-target-1",
+                Brand = "GEARVN",
+                BasePrice = 320_000,
+                IsCustomizable3D = false,
+                IsExperienceable = true,
+                Model3DType = "NONE",
+                Status = "ACTIVE",
+                ImageUrls = [exclusiveUrl, sharedUrl, "/images/products/placeholder-gear.svg"],
+                InitialStockQty = 8,
+                InitialVariantName = "Default"
+            });
+            Assert.Equal(HttpStatusCode.Created, p1Resp.StatusCode);
+            var prod1 = await p1Resp.Content.ReadFromJsonAsync<AdminProductSummaryDto>(JsonOptions);
+            Assert.NotNull(prod1);
+
+            // Product 2: shares shared.webp with Product 1
+            var p2Resp = await adminClient.PostAsJsonAsync("/api/admin/products", new CreateAdminProductRequest
+            {
+                CategorySlug = "lot-chuot",
+                Name = "XUnit Hard Delete Shared Holder",
+                Slug = "xunit-hard-delete-shared-holder",
+                Brand = "GEARVN",
+                BasePrice = 340_000,
+                IsCustomizable3D = false,
+                IsExperienceable = false,
+                Model3DType = "NONE",
+                Status = "ACTIVE",
+                ImageUrls = [sharedUrl],
+                InitialStockQty = 5
+            });
+            Assert.Equal(HttpStatusCode.Created, p2Resp.StatusCode);
+            var prod2 = await p2Resp.Content.ReadFromJsonAsync<AdminProductSummaryDto>(JsonOptions);
+            Assert.NotNull(prod2);
+
+            // Attach child rows across ALL related tables (CartItems, BookingItems, SavedConfigurations, Reviews, CustomComponentGroups/Components)
+            Guid prod1VariantId = prod1.Variants[0].Id;
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                var customer = await db.Users.FirstAsync(u => u.Email == "customer@gearvn.vn");
+                var showroom = await db.Showrooms.Include(s => s.Stations).FirstAsync();
+                var station = showroom.Stations.First();
+
+                var savedConfig = new SavedConfiguration
+                {
+                    ProductId = prod1.Id,
+                    UserId = customer.Id,
+                    ShareCode = "XUNITHD01",
+                    SelectedComponentsJson = """{"test":"x"}""",
+                    ComputedPrice = 320_000,
+                    PreviewImageUrl = savedPreviewUrl
+                };
+                db.SavedConfigurations.Add(savedConfig);
+
+                var cart = new Cart { SessionToken = "xunit-hd-cart-session" };
+                db.Carts.Add(cart);
+                await db.SaveChangesAsync();
+
+                db.CartItems.Add(new CartItem
+                {
+                    CartId = cart.Id,
+                    ProductId = prod1.Id,
+                    VariantId = prod1VariantId,
+                    Quantity = 1
+                });
+                db.CartItems.Add(new CartItem
+                {
+                    CartId = cart.Id,
+                    ProductId = prod1.Id,
+                    SavedConfigId = savedConfig.Id,
+                    Quantity = 1
+                });
+
+                var booking = new ExperienceBooking
+                {
+                    BookingCode = "GVNBK-XUNITHD",
+                    ShowroomId = showroom.Id,
+                    StationId = station.Id,
+                    BookingDate = DateOnly.FromDateTime(DateTime.UtcNow.AddDays(2)),
+                    TimeSlot = "10:00",
+                    GuestName = "HD Guest",
+                    GuestPhone = "0901112223",
+                    Status = "CONFIRMED",
+                    QrToken = $"QR-XUNIT-{Guid.NewGuid():N}"
+                };
+                db.ExperienceBookings.Add(booking);
+                await db.SaveChangesAsync();
+
+                db.BookingItems.Add(new BookingItem
+                {
+                    BookingId = booking.Id,
+                    ProductId = prod1.Id,
+                    VariantId = prod1VariantId,
+                    SavedConfigId = savedConfig.Id
+                });
+
+                db.Reviews.Add(new Review
+                {
+                    ProductId = prod1.Id,
+                    UserId = customer.Id,
+                    Rating = 5,
+                    Comment = "Review to be hard-deleted"
+                });
+
+                var group = new CustomComponentGroup
+                {
+                    ProductId = prod1.Id,
+                    GroupKey = "hd-group",
+                    Label = "HD Test Group",
+                    SelectionType = "SINGLE",
+                    SortOrder = 1
+                };
+                db.CustomComponentGroups.Add(group);
+                await db.SaveChangesAsync();
+
+                db.CustomComponents.Add(new CustomComponent
+                {
+                    GroupId = group.Id,
+                    Code = "hd-comp-01",
+                    Name = "HD Component",
+                    PriceDelta = 0,
+                    StockQty = 5
+                });
+
+                await db.SaveChangesAsync();
+            }
+
+            // Execute Hard Delete on Product 1 -> 204 NoContent
+            var deleteP1Resp = await adminClient.DeleteAsync($"/api/admin/products/{prod1.Id}");
+            Assert.Equal(HttpStatusCode.NoContent, deleteP1Resp.StatusCode);
+
+            // Verify 0 rows remain across every table for Product 1
+            using (var scope = factory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                Assert.False(await db.Products.AnyAsync(p => p.Id == prod1.Id));
+                Assert.False(await db.ProductVariants.AnyAsync(v => v.ProductId == prod1.Id));
+                Assert.False(await db.ProductImages.AnyAsync(i => i.ProductId == prod1.Id));
+                Assert.False(await db.CartItems.AnyAsync(ci => ci.ProductId == prod1.Id));
+                Assert.False(await db.BookingItems.AnyAsync(bi => bi.ProductId == prod1.Id));
+                Assert.False(await db.SavedConfigurations.AnyAsync(s => s.ProductId == prod1.Id));
+                Assert.False(await db.Reviews.AnyAsync(r => r.ProductId == prod1.Id));
+                Assert.False(await db.CustomComponentGroups.AnyAsync(g => g.ProductId == prod1.Id));
+                Assert.False(await db.CustomComponents.AnyAsync(c => c.Code == "hd-comp-01"));
+            }
+
+            // Verify disk cleanup rules
+            Assert.False(File.Exists(exclusiveFile));
+            Assert.False(File.Exists(savedPreviewFile));
+            Assert.True(File.Exists(sharedFile));       // Still used by Product 2!
+            Assert.True(File.Exists(placeholderFile));  // Protected placeholder!
+
+            // Deleting Product 2 removes the last reference to shared.webp and cleans empty temp folder
+            var deleteP2Resp = await adminClient.DeleteAsync($"/api/admin/products/{prod2.Id}");
+            Assert.Equal(HttpStatusCode.NoContent, deleteP2Resp.StatusCode);
+            Assert.False(File.Exists(sharedFile));
+            Assert.False(Directory.Exists(tempDir));
+            Assert.True(File.Exists(placeholderFile));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task AdminHardDeleteProduct_WhenReferencedByOrderItems_Returns409AndPreservesProduct()
+    {
+        using var factory = await CreateSeededFactoryAsync();
+        using var adminClient = await CreateAuthenticatedClientAsync(factory, "admin@gearvn.vn", "Admin@123!");
+
+        var createResp = await adminClient.PostAsJsonAsync("/api/admin/products", new CreateAdminProductRequest
+        {
+            CategorySlug = "lot-chuot",
+            Name = "Sản phẩm đã có đơn hàng",
+            Slug = "san-pham-da-co-don-hang",
+            Brand = "GEARVN",
+            BasePrice = 250_000,
+            IsCustomizable3D = false,
+            IsExperienceable = false,
+            Model3DType = "NONE",
+            Status = "ACTIVE",
+            InitialStockQty = 5
+        });
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var created = await createResp.Content.ReadFromJsonAsync<AdminProductSummaryDto>(JsonOptions);
+        Assert.NotNull(created);
+
+        // Place an order referencing this product
+        var orderResp = await adminClient.PostAsJsonAsync("/api/orders", new CreateOrderRequest
+        {
+            ShippingAddress = SampleAddress(),
+            GuestEmail = "order.blocker@gearvn.vn",
+            PaymentMethod = "COD",
+            Items = [new CreateOrderItemRequest { VariantId = created.Variants[0].Id, Quantity = 1 }]
+        });
+        Assert.Equal(HttpStatusCode.Created, orderResp.StatusCode);
+
+        // Attempt hard delete -> MUST return 409 Conflict and keep product intact
+        var deleteResp = await adminClient.DeleteAsync($"/api/admin/products/{created.Id}");
+        Assert.Equal(HttpStatusCode.Conflict, deleteResp.StatusCode);
+        var body = await deleteResp.Content.ReadAsStringAsync();
+        Assert.Contains("ORDER_ITEMS", body);
+        Assert.Contains("Lưu trữ", body);
+
+        using var scope = factory.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.True(await db.Products.AnyAsync(p => p.Id == created.Id));
+        Assert.True(await db.ProductVariants.AnyAsync(v => v.ProductId == created.Id));
+    }
+
+    private static string LocateFrontendProductsImagesRoot()
+    {
+        var current = new DirectoryInfo(AppContext.BaseDirectory);
+        while (current is not null)
+        {
+            var candidate = Path.Combine(current.FullName, "frontend", "public", "images", "products");
+            if (Directory.Exists(candidate))
+            {
+                return candidate;
+            }
+            current = current.Parent;
+        }
+
+        throw new DirectoryNotFoundException("Không tìm thấy thư mục frontend/public/images/products.");
     }
 
     private static ShippingAddressDto SampleAddress() => new()

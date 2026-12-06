@@ -1,9 +1,14 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
 using Gearvn.Core.DTOs.Admin;
 using Gearvn.Core.DTOs.Catalog;
 using Gearvn.Core.Entities;
 using Gearvn.Core.Interfaces;
 using Gearvn.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 
 namespace Gearvn.Infrastructure.Services.Admin;
 
@@ -16,11 +21,240 @@ public class AdminCatalogService : IAdminCatalogService
         "ARCHIVED"
     };
 
-    private readonly AppDbContext _db;
+    private static readonly HashSet<string> AllowedModel3DTypes = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "NONE",
+        "KEYBOARD_75",
+        "KEYBOARD_65",
+        "HEADPHONE_ARC",
+        "MOUSE_PRO"
+    };
 
-    public AdminCatalogService(AppDbContext db)
+    private const string InvalidModel3DTypeMessage =
+        "Model3DType không hợp lệ. Chỉ hỗ trợ: NONE, KEYBOARD_75, KEYBOARD_65, HEADPHONE_ARC, MOUSE_PRO.";
+
+    private const string Studio3DRequiresModelMessage =
+        "Sản phẩm chỉ có thể bật Studio 3D khi đã chọn mô hình 3D hợp lệ (khác NONE).";
+
+    private const string HardDeleteBlockedByOrdersMessage =
+        "Sản phẩm đã xuất hiện trong đơn hàng (ORDER_ITEMS) nên không thể xóa vĩnh viễn. Vui lòng dùng nút Lưu trữ để ẩn sản phẩm.";
+
+    private const string LocalProductImagesPrefix = "/images/products/";
+    private const string ProtectedPlaceholderFileName = "placeholder-gear.svg";
+
+    private readonly AppDbContext _db;
+    private readonly IConfiguration? _configuration;
+    private readonly ILogger<AdminCatalogService>? _logger;
+
+    public AdminCatalogService(
+        AppDbContext db,
+        IConfiguration? configuration = null,
+        ILogger<AdminCatalogService>? logger = null)
     {
         _db = db;
+        _configuration = configuration;
+        _logger = logger;
+    }
+
+    public async Task<List<AdminCategoryDto>> GetCategoriesAsync(CancellationToken ct = default)
+    {
+        var categories = await _db.Categories
+            .AsNoTracking()
+            .OrderBy(c => c.SortOrder)
+            .ThenBy(c => c.Name)
+            .ToListAsync(ct);
+
+        var productCounts = await _db.Products
+            .AsNoTracking()
+            .Where(p => p.Status == "ACTIVE")
+            .GroupBy(p => p.CategoryId)
+            .Select(g => new { CategoryId = g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.CategoryId, x => x.Count, ct);
+
+        return categories.Select(c => new AdminCategoryDto
+        {
+            Id = c.Id,
+            Name = c.Name,
+            Slug = c.Slug,
+            ParentId = c.ParentId,
+            Description = c.Description,
+            SpecSchemaJson = c.SpecSchemaJson,
+            SortOrder = c.SortOrder,
+            IsActive = c.IsActive,
+            ProductCount = productCounts.GetValueOrDefault(c.Id, 0)
+        }).ToList();
+    }
+
+    public async Task<CommerceResult<AdminCategoryDto>> CreateCategoryAsync(
+        CreateAdminCategoryRequest request,
+        CancellationToken ct = default)
+    {
+        var name = request.Name?.Trim() ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return CommerceResult<AdminCategoryDto>.Failure(400, "Tên danh mục không được để trống.");
+        }
+
+        if (name.Length > 120)
+        {
+            return CommerceResult<AdminCategoryDto>.Failure(400, "Tên danh mục không được vượt quá 120 ký tự.");
+        }
+
+        var slugSource = string.IsNullOrWhiteSpace(request.Slug) ? name : request.Slug;
+        var normalizedSlug = NormalizeSlug(slugSource, 120);
+        if (string.IsNullOrWhiteSpace(normalizedSlug))
+        {
+            return CommerceResult<AdminCategoryDto>.Failure(400, "Slug danh mục không hợp lệ.");
+        }
+
+        var slugExists = await _db.Categories
+            .AsNoTracking()
+            .AnyAsync(c => c.Slug.ToLower() == normalizedSlug, ct);
+        if (slugExists)
+        {
+            return CommerceResult<AdminCategoryDto>.Failure(409, $"Danh mục với slug '{normalizedSlug}' đã tồn tại.");
+        }
+
+        if (request.ParentId.HasValue)
+        {
+            var parentExists = await _db.Categories
+                .AsNoTracking()
+                .AnyAsync(c => c.Id == request.ParentId.Value, ct);
+            if (!parentExists)
+            {
+                return CommerceResult<AdminCategoryDto>.Failure(400, "Danh mục cha không tồn tại.");
+            }
+        }
+
+        var schemaError = ValidateJsonObject(request.SpecSchemaJson, "SpecSchemaJson");
+        if (schemaError is not null)
+        {
+            return CommerceResult<AdminCategoryDto>.Failure(400, schemaError);
+        }
+
+        int sortOrder;
+        if (request.SortOrder.HasValue)
+        {
+            sortOrder = request.SortOrder.Value;
+        }
+        else
+        {
+            var existingOrders = await _db.Categories
+                .AsNoTracking()
+                .Select(c => c.SortOrder)
+                .ToListAsync(ct);
+            sortOrder = existingOrders.Count > 0 ? existingOrders.Max() + 1 : 1;
+        }
+
+        var category = new Category
+        {
+            Name = name,
+            Slug = normalizedSlug,
+            ParentId = request.ParentId,
+            Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(),
+            SpecSchemaJson = string.IsNullOrWhiteSpace(request.SpecSchemaJson) ? null : request.SpecSchemaJson.Trim(),
+            SortOrder = sortOrder,
+            IsActive = request.IsActive
+        };
+
+        _db.Categories.Add(category);
+        await _db.SaveChangesAsync(ct);
+
+        return CommerceResult<AdminCategoryDto>.Success(201, new AdminCategoryDto
+        {
+            Id = category.Id,
+            Name = category.Name,
+            Slug = category.Slug,
+            ParentId = category.ParentId,
+            Description = category.Description,
+            SpecSchemaJson = category.SpecSchemaJson,
+            SortOrder = category.SortOrder,
+            IsActive = category.IsActive,
+            ProductCount = 0
+        });
+    }
+
+    public async Task<CommerceResult<AdminCategoryDto>> UpdateCategoryAsync(
+        Guid categoryId,
+        UpdateAdminCategoryRequest request,
+        CancellationToken ct = default)
+    {
+        var category = await _db.Categories.FirstOrDefaultAsync(c => c.Id == categoryId, ct);
+        if (category is null)
+        {
+            return CommerceResult<AdminCategoryDto>.Failure(404, "Không tìm thấy danh mục.");
+        }
+
+        if (request.SpecSchemaJson is not null)
+        {
+            var schemaError = ValidateJsonObject(request.SpecSchemaJson, "SpecSchemaJson");
+            if (schemaError is not null)
+            {
+                return CommerceResult<AdminCategoryDto>.Failure(400, schemaError);
+            }
+            category.SpecSchemaJson = string.IsNullOrWhiteSpace(request.SpecSchemaJson)
+                ? null
+                : request.SpecSchemaJson.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Name))
+        {
+            var trimmedName = request.Name.Trim();
+            if (trimmedName.Length > 120)
+            {
+                return CommerceResult<AdminCategoryDto>.Failure(400, "Tên danh mục không được vượt quá 120 ký tự.");
+            }
+            category.Name = trimmedName;
+        }
+
+        if (request.Description is not null)
+        {
+            category.Description = string.IsNullOrWhiteSpace(request.Description)
+                ? null
+                : request.Description.Trim();
+        }
+
+        if (request.SortOrder.HasValue)
+        {
+            category.SortOrder = request.SortOrder.Value;
+        }
+
+        if (request.IsActive.HasValue)
+        {
+            category.IsActive = request.IsActive.Value;
+        }
+
+        await _db.SaveChangesAsync(ct);
+
+        var activeProductCount = await _db.Products
+            .AsNoTracking()
+            .CountAsync(p => p.CategoryId == category.Id && p.Status == "ACTIVE", ct);
+
+        return CommerceResult<AdminCategoryDto>.Success(200, new AdminCategoryDto
+        {
+            Id = category.Id,
+            Name = category.Name,
+            Slug = category.Slug,
+            ParentId = category.ParentId,
+            Description = category.Description,
+            SpecSchemaJson = category.SpecSchemaJson,
+            SortOrder = category.SortOrder,
+            IsActive = category.IsActive,
+            ProductCount = activeProductCount
+        });
+    }
+
+    public async Task<CommerceResult<bool>> DeactivateCategoryAsync(Guid categoryId, CancellationToken ct = default)
+    {
+        var category = await _db.Categories.FirstOrDefaultAsync(c => c.Id == categoryId, ct);
+        if (category is null)
+        {
+            return CommerceResult<bool>.Failure(404, "Không tìm thấy danh mục.");
+        }
+
+        category.IsActive = false;
+        await _db.SaveChangesAsync(ct);
+        return CommerceResult<bool>.Success(204, true);
     }
 
     public async Task<PagedResult<AdminProductSummaryDto>> GetProductsAsync(
@@ -96,10 +330,30 @@ public class AdminCatalogService : IAdminCatalogService
             return CommerceResult<AdminProductSummaryDto>.Failure(400, "Trạng thái sản phẩm chỉ hỗ trợ DRAFT, ACTIVE hoặc ARCHIVED.");
         }
 
-        var urlError = ValidateUrl(request.Model3DUrl, "Model3DUrl") ?? ValidateImageUrls(request.ImageUrls);
+        var model3DType = string.IsNullOrWhiteSpace(request.Model3DType)
+            ? "NONE"
+            : request.Model3DType.Trim().ToUpperInvariant();
+        if (!AllowedModel3DTypes.Contains(model3DType))
+        {
+            return CommerceResult<AdminProductSummaryDto>.Failure(400, InvalidModel3DTypeMessage);
+        }
+
+        if (request.IsCustomizable3D && string.Equals(model3DType, "NONE", StringComparison.OrdinalIgnoreCase))
+        {
+            return CommerceResult<AdminProductSummaryDto>.Failure(400, Studio3DRequiresModelMessage);
+        }
+
+        var urlError = ValidateUrl(request.Model3DUrl, "Model3DUrl")
+            ?? ValidateImageUrls(request.ImageUrls)
+            ?? ValidateJsonObject(request.SpecsJson, "SpecsJson");
         if (urlError is not null)
         {
             return CommerceResult<AdminProductSummaryDto>.Failure(400, urlError);
+        }
+
+        if (request.InitialStockQty.HasValue && request.InitialStockQty.Value < 0)
+        {
+            return CommerceResult<AdminProductSummaryDto>.Failure(400, "Tồn kho ban đầu không hợp lệ.");
         }
 
         Category? category = null;
@@ -118,7 +372,7 @@ public class AdminCatalogService : IAdminCatalogService
             return CommerceResult<AdminProductSummaryDto>.Failure(400, "Không tìm thấy danh mục sản phẩm hợp lệ.");
         }
 
-        var normalizedSlug = request.Slug.Trim().ToLowerInvariant();
+        var normalizedSlug = NormalizeSlug(request.Slug, 150);
         if (string.IsNullOrWhiteSpace(normalizedSlug))
         {
             return CommerceResult<AdminProductSummaryDto>.Failure(400, "Slug sản phẩm không được để trống.");
@@ -130,6 +384,24 @@ public class AdminCatalogService : IAdminCatalogService
             return CommerceResult<AdminProductSummaryDto>.Failure(409, $"Slug '{normalizedSlug}' đã tồn tại.");
         }
 
+        string? initialSku = null;
+        if (request.InitialStockQty.HasValue)
+        {
+            if (!string.IsNullOrWhiteSpace(request.InitialSku))
+            {
+                initialSku = request.InitialSku.Trim().ToUpperInvariant();
+                var skuExists = await _db.ProductVariants.AsNoTracking().AnyAsync(v => v.Sku.ToUpper() == initialSku, ct);
+                if (skuExists)
+                {
+                    return CommerceResult<AdminProductSummaryDto>.Failure(409, $"SKU '{initialSku}' đã tồn tại.");
+                }
+            }
+            else
+            {
+                initialSku = await GenerateUniqueSkuAsync(normalizedSlug, ct);
+            }
+        }
+
         var product = new Product
         {
             CategoryId = category.Id,
@@ -139,10 +411,10 @@ public class AdminCatalogService : IAdminCatalogService
             BasePrice = request.BasePrice,
             ShortDesc = request.ShortDesc?.Trim(),
             DescriptionMd = request.DescriptionMd,
-            SpecsJson = request.SpecsJson,
+            SpecsJson = string.IsNullOrWhiteSpace(request.SpecsJson) ? null : request.SpecsJson.Trim(),
             IsCustomizable3D = request.IsCustomizable3D,
             IsExperienceable = request.IsExperienceable,
-            Model3DType = string.IsNullOrWhiteSpace(request.Model3DType) ? "NONE" : request.Model3DType.Trim(),
+            Model3DType = model3DType,
             Model3DUrl = string.IsNullOrWhiteSpace(request.Model3DUrl) ? null : request.Model3DUrl.Trim(),
             Status = status,
             CreatedAt = DateTime.UtcNow
@@ -165,6 +437,23 @@ public class AdminCatalogService : IAdminCatalogService
             }
         }
 
+        if (request.InitialStockQty.HasValue && initialSku is not null)
+        {
+            var variantName = string.IsNullOrWhiteSpace(request.InitialVariantName)
+                ? "Tiêu chuẩn"
+                : request.InitialVariantName.Trim();
+            product.Variants.Add(new ProductVariant
+            {
+                Product = product,
+                Sku = initialSku,
+                VariantCode = "standard",
+                Name = variantName,
+                SwatchPrimary = "#232429",
+                StockQty = request.InitialStockQty.Value,
+                IsActive = true
+            });
+        }
+
         _db.Products.Add(product);
         await _db.SaveChangesAsync(ct);
 
@@ -177,7 +466,9 @@ public class AdminCatalogService : IAdminCatalogService
         UpdateAdminProductRequest request,
         CancellationToken ct = default)
     {
-        var urlError = ValidateUrl(request.Model3DUrl, "Model3DUrl") ?? ValidateImageUrls(request.ImageUrls);
+        var urlError = ValidateUrl(request.Model3DUrl, "Model3DUrl")
+            ?? ValidateImageUrls(request.ImageUrls)
+            ?? ValidateJsonObject(request.SpecsJson, "SpecsJson");
         if (urlError is not null)
         {
             return CommerceResult<AdminProductSummaryDto>.Failure(400, urlError);
@@ -200,6 +491,16 @@ public class AdminCatalogService : IAdminCatalogService
                 return CommerceResult<AdminProductSummaryDto>.Failure(400, "Danh mục không tồn tại.");
             }
             product.CategoryId = request.CategoryId.Value;
+        }
+        else if (!string.IsNullOrWhiteSpace(request.CategorySlug))
+        {
+            var catSlug = request.CategorySlug.Trim().ToLowerInvariant();
+            var matchedCat = await _db.Categories.AsNoTracking().FirstOrDefaultAsync(c => c.Slug.ToLower() == catSlug, ct);
+            if (matchedCat is null)
+            {
+                return CommerceResult<AdminProductSummaryDto>.Failure(400, "Danh mục không tồn tại.");
+            }
+            product.CategoryId = matchedCat.Id;
         }
 
         if (request.Status is not null)
@@ -238,20 +539,30 @@ public class AdminCatalogService : IAdminCatalogService
         }
         if (request.SpecsJson is not null)
         {
-            product.SpecsJson = request.SpecsJson;
+            product.SpecsJson = string.IsNullOrWhiteSpace(request.SpecsJson) ? null : request.SpecsJson.Trim();
         }
-        if (request.IsCustomizable3D.HasValue)
+        var nextModel3DType = product.Model3DType;
+        if (request.Model3DType is not null)
         {
-            product.IsCustomizable3D = request.IsCustomizable3D.Value;
+            nextModel3DType = request.Model3DType.Trim().ToUpperInvariant();
+            if (!AllowedModel3DTypes.Contains(nextModel3DType))
+            {
+                return CommerceResult<AdminProductSummaryDto>.Failure(400, InvalidModel3DTypeMessage);
+            }
         }
+
+        var nextIsCustomizable3D = request.IsCustomizable3D ?? product.IsCustomizable3D;
+        if (nextIsCustomizable3D && string.Equals(nextModel3DType, "NONE", StringComparison.OrdinalIgnoreCase))
+        {
+            return CommerceResult<AdminProductSummaryDto>.Failure(400, Studio3DRequiresModelMessage);
+        }
+
+        product.IsCustomizable3D = nextIsCustomizable3D;
         if (request.IsExperienceable.HasValue)
         {
             product.IsExperienceable = request.IsExperienceable.Value;
         }
-        if (!string.IsNullOrWhiteSpace(request.Model3DType))
-        {
-            product.Model3DType = request.Model3DType.Trim();
-        }
+        product.Model3DType = nextModel3DType;
         if (request.Model3DUrl is not null)
         {
             product.Model3DUrl = string.IsNullOrWhiteSpace(request.Model3DUrl) ? null : request.Model3DUrl.Trim();
@@ -281,17 +592,322 @@ public class AdminCatalogService : IAdminCatalogService
         return CommerceResult<AdminProductSummaryDto>.Success(200, updated!);
     }
 
-    public async Task<CommerceResult<bool>> ArchiveProductAsync(Guid productId, CancellationToken ct = default)
+    public async Task<CommerceResult<bool>> DeleteProductPermanentlyAsync(Guid productId, CancellationToken ct = default)
     {
+        var isRelational = _db.Database.IsRelational();
+        (CommerceResult<bool> Result, List<string> CandidateImageUrls) outcome;
+
+        if (isRelational)
+        {
+            var strategy = _db.Database.CreateExecutionStrategy();
+            outcome = await strategy.ExecuteAsync(async () =>
+            {
+                _db.ChangeTracker.Clear();
+                return await ExecuteHardDeleteProductInternalAsync(productId, isRelational: true, ct);
+            });
+        }
+        else
+        {
+            outcome = await ExecuteHardDeleteProductInternalAsync(productId, isRelational: false, ct);
+        }
+
+        if (outcome.Result.Succeeded && outcome.CandidateImageUrls.Count > 0)
+        {
+            await TryDeleteUnreferencedProductImageFilesAsync(outcome.CandidateImageUrls, ct);
+        }
+
+        return outcome.Result;
+    }
+
+    private async Task<(CommerceResult<bool> Result, List<string> CandidateImageUrls)> ExecuteHardDeleteProductInternalAsync(
+        Guid productId,
+        bool isRelational,
+        CancellationToken ct)
+    {
+        await using var tx = isRelational ? await _db.Database.BeginTransactionAsync(ct) : null;
+
         var product = await _db.Products.FirstOrDefaultAsync(p => p.Id == productId, ct);
         if (product is null)
         {
-            return CommerceResult<bool>.Failure(404, "Không tìm thấy sản phẩm.");
+            return (CommerceResult<bool>.Failure(404, "Không tìm thấy sản phẩm."), []);
         }
 
-        product.Status = "ARCHIVED";
+        var hasOrderItems = await _db.OrderItems
+            .AsNoTracking()
+            .AnyAsync(oi => oi.ProductId == productId, ct);
+        if (hasOrderItems)
+        {
+            return (CommerceResult<bool>.Failure(409, HardDeleteBlockedByOrdersMessage), []);
+        }
+
+        var variants = await _db.ProductVariants
+            .Where(v => v.ProductId == productId)
+            .ToListAsync(ct);
+        var variantIds = variants.Select(v => v.Id).ToList();
+
+        var savedConfigs = await _db.SavedConfigurations
+            .Where(s => s.ProductId == productId)
+            .ToListAsync(ct);
+        var savedConfigIds = savedConfigs.Select(s => s.Id).ToList();
+
+        var productImages = await _db.ProductImages
+            .Where(i => i.ProductId == productId || (i.VariantId.HasValue && variantIds.Contains(i.VariantId.Value)))
+            .ToListAsync(ct);
+
+        var candidateImageUrls = productImages
+            .Select(i => i.Url)
+            .Concat(savedConfigs.Select(s => s.PreviewImageUrl ?? string.Empty))
+            .Select(NormalizeLocalProductImageUrl)
+            .Where(u => !string.IsNullOrWhiteSpace(u))
+            .Select(u => u!)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        // 1. Delete NoAction references (CartItems & BookingItems) before SavedConfigurations / Variants / Product
+        var cartItems = await _db.CartItems
+            .Where(ci =>
+                ci.ProductId == productId ||
+                (ci.VariantId.HasValue && variantIds.Contains(ci.VariantId.Value)) ||
+                (ci.SavedConfigId.HasValue && savedConfigIds.Contains(ci.SavedConfigId.Value)))
+            .ToListAsync(ct);
+
+        var bookingItems = await _db.BookingItems
+            .Where(bi =>
+                bi.ProductId == productId ||
+                (bi.VariantId.HasValue && variantIds.Contains(bi.VariantId.Value)) ||
+                (bi.SavedConfigId.HasValue && savedConfigIds.Contains(bi.SavedConfigId.Value)))
+            .ToListAsync(ct);
+
+        if (cartItems.Count > 0)
+        {
+            _db.CartItems.RemoveRange(cartItems);
+        }
+        if (bookingItems.Count > 0)
+        {
+            _db.BookingItems.RemoveRange(bookingItems);
+        }
+        if (cartItems.Count > 0 || bookingItems.Count > 0)
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+
+        // 2. Delete SavedConfigurations, ProductImages (must precede ProductVariants due to VariantId NoAction), Reviews, CustomComponents
+        var reviews = await _db.Reviews
+            .Where(r => r.ProductId == productId)
+            .ToListAsync(ct);
+
+        var customGroups = await _db.CustomComponentGroups
+            .Where(g => g.ProductId == productId)
+            .ToListAsync(ct);
+        var groupIds = customGroups.Select(g => g.Id).ToList();
+
+        var customComponents = groupIds.Count > 0
+            ? await _db.CustomComponents.Where(c => groupIds.Contains(c.GroupId)).ToListAsync(ct)
+            : [];
+
+        if (savedConfigs.Count > 0)
+        {
+            _db.SavedConfigurations.RemoveRange(savedConfigs);
+        }
+        if (productImages.Count > 0)
+        {
+            _db.ProductImages.RemoveRange(productImages);
+        }
+        if (reviews.Count > 0)
+        {
+            _db.Reviews.RemoveRange(reviews);
+        }
+        if (customComponents.Count > 0)
+        {
+            _db.CustomComponents.RemoveRange(customComponents);
+        }
+        if (savedConfigs.Count > 0 || productImages.Count > 0 || reviews.Count > 0 || customComponents.Count > 0)
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+
+        // 3. Delete CustomComponentGroups & ProductVariants
+        if (customGroups.Count > 0)
+        {
+            _db.CustomComponentGroups.RemoveRange(customGroups);
+        }
+        if (variants.Count > 0)
+        {
+            _db.ProductVariants.RemoveRange(variants);
+        }
+        if (customGroups.Count > 0 || variants.Count > 0)
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+
+        // 4. Delete Product itself
+        _db.Products.Remove(product);
         await _db.SaveChangesAsync(ct);
-        return CommerceResult<bool>.Success(204, true);
+
+        if (tx is not null)
+        {
+            await tx.CommitAsync(ct);
+        }
+
+        return (CommerceResult<bool>.Success(204, true), candidateImageUrls);
+    }
+
+    private async Task TryDeleteUnreferencedProductImageFilesAsync(List<string> candidateUrls, CancellationToken ct)
+    {
+        var productsImagesRoot = ResolveProductsImagesRoot();
+        if (string.IsNullOrWhiteSpace(productsImagesRoot) || !Directory.Exists(productsImagesRoot))
+        {
+            return;
+        }
+
+        var remainingImageUrls = await _db.ProductImages
+            .AsNoTracking()
+            .Where(i => i.Url.StartsWith(LocalProductImagesPrefix))
+            .Select(i => i.Url)
+            .ToListAsync(ct);
+
+        var remainingConfigUrls = await _db.SavedConfigurations
+            .AsNoTracking()
+            .Where(s => s.PreviewImageUrl != null && s.PreviewImageUrl.StartsWith(LocalProductImagesPrefix))
+            .Select(s => s.PreviewImageUrl!)
+            .ToListAsync(ct);
+
+        var remainingOrderUrls = await _db.OrderItems
+            .AsNoTracking()
+            .Where(oi => oi.PreviewImageUrl != null && oi.PreviewImageUrl.StartsWith(LocalProductImagesPrefix))
+            .Select(oi => oi.PreviewImageUrl!)
+            .ToListAsync(ct);
+
+        var stillReferenced = new HashSet<string>(
+            remainingImageUrls
+                .Concat(remainingConfigUrls)
+                .Concat(remainingOrderUrls)
+                .Select(NormalizeLocalProductImageUrl)
+                .Where(u => !string.IsNullOrWhiteSpace(u))
+                .Select(u => u!),
+            StringComparer.OrdinalIgnoreCase);
+
+        var rootFull = Path.GetFullPath(productsImagesRoot)
+            .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var rootPrefix = rootFull + Path.DirectorySeparatorChar;
+
+        foreach (var normalizedUrl in candidateUrls)
+        {
+            if (stillReferenced.Contains(normalizedUrl))
+            {
+                continue;
+            }
+
+            var relativePath = normalizedUrl[LocalProductImagesPrefix.Length..].TrimStart('/');
+            if (string.IsNullOrWhiteSpace(relativePath) ||
+                relativePath.Contains("..", StringComparison.Ordinal) ||
+                Path.IsPathRooted(relativePath))
+            {
+                continue;
+            }
+
+            var fileName = Path.GetFileName(relativePath);
+            if (string.Equals(fileName, ProtectedPlaceholderFileName, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            try
+            {
+                var targetFull = Path.GetFullPath(
+                    Path.Combine(rootFull, relativePath.Replace('/', Path.DirectorySeparatorChar)));
+
+                if (!targetFull.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (File.Exists(targetFull))
+                {
+                    File.Delete(targetFull);
+                }
+
+                var parentDir = Path.GetDirectoryName(targetFull);
+                while (!string.IsNullOrWhiteSpace(parentDir))
+                {
+                    var parentFull = Path.GetFullPath(parentDir)
+                        .TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                    if (!parentFull.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        break;
+                    }
+
+                    if (!Directory.Exists(parentFull) || Directory.EnumerateFileSystemEntries(parentFull).Any())
+                    {
+                        break;
+                    }
+
+                    Directory.Delete(parentFull, recursive: false);
+                    parentDir = Path.GetDirectoryName(parentFull);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger?.LogWarning(
+                    ex,
+                    "Không thể xóa file ảnh sản phẩm cục bộ cho URL {ImageUrl} sau khi đã xóa sản phẩm khỏi database.",
+                    normalizedUrl);
+            }
+        }
+    }
+
+    private string? ResolveProductsImagesRoot()
+    {
+        var configuredPath = _configuration?["Storage:FrontendProductsImagesPath"];
+        if (!string.IsNullOrWhiteSpace(configuredPath))
+        {
+            return Path.GetFullPath(configuredPath);
+        }
+
+        string[] startPaths = [Directory.GetCurrentDirectory(), AppContext.BaseDirectory];
+        foreach (var start in startPaths)
+        {
+            if (string.IsNullOrWhiteSpace(start))
+            {
+                continue;
+            }
+
+            var current = new DirectoryInfo(start);
+            while (current is not null)
+            {
+                var candidate = Path.Combine(current.FullName, "frontend", "public", "images", "products");
+                if (Directory.Exists(candidate))
+                {
+                    return candidate;
+                }
+
+                current = current.Parent;
+            }
+        }
+
+        return null;
+    }
+
+    private static string? NormalizeLocalProductImageUrl(string? rawUrl)
+    {
+        if (string.IsNullOrWhiteSpace(rawUrl))
+        {
+            return null;
+        }
+
+        var trimmed = rawUrl.Trim().Replace('\\', '/');
+        var queryIdx = trimmed.IndexOfAny(['?', '#']);
+        if (queryIdx >= 0)
+        {
+            trimmed = trimmed[..queryIdx];
+        }
+
+        if (!trimmed.StartsWith(LocalProductImagesPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        return LocalProductImagesPrefix + trimmed[LocalProductImagesPrefix.Length..];
     }
 
     public async Task<CommerceResult<AdminVariantDto>> CreateVariantAsync(
@@ -549,6 +1165,97 @@ public class AdminCatalogService : IAdminCatalogService
         return product is null ? null : MapToAdminProductDto(product);
     }
 
+    private async Task<string> GenerateUniqueSkuAsync(string normalizedSlug, CancellationToken ct)
+    {
+        var tokenChars = normalizedSlug
+            .ToUpperInvariant()
+            .Where(char.IsLetterOrDigit)
+            .Take(24)
+            .ToArray();
+        var token = tokenChars.Length > 0 ? new string(tokenChars) : "ITEM";
+        var baseSku = $"GVN-{token}-STD";
+
+        var exists = await _db.ProductVariants.AsNoTracking().AnyAsync(v => v.Sku.ToUpper() == baseSku, ct);
+        if (!exists)
+        {
+            return baseSku;
+        }
+
+        for (var i = 0; i < 5; i++)
+        {
+            var suffix = Guid.NewGuid().ToString("N")[..4].ToUpperInvariant();
+            var candidate = $"GVN-{token[..Math.Min(token.Length, 18)]}-{suffix}";
+            if (!await _db.ProductVariants.AsNoTracking().AnyAsync(v => v.Sku.ToUpper() == candidate, ct))
+            {
+                return candidate;
+            }
+        }
+
+        return $"GVN-{Guid.NewGuid().ToString("N")[..10].ToUpperInvariant()}";
+    }
+
+    private static string NormalizeSlug(string? raw, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return string.Empty;
+        }
+
+        var replaced = raw.Trim().Replace('đ', 'd').Replace('Đ', 'd');
+        var decomposed = replaced.Normalize(NormalizationForm.FormD);
+        var sb = new StringBuilder(decomposed.Length);
+        var prevHyphen = false;
+
+        foreach (var ch in decomposed)
+        {
+            var cat = CharUnicodeInfo.GetUnicodeCategory(ch);
+            if (cat == UnicodeCategory.NonSpacingMark)
+            {
+                continue;
+            }
+
+            var lower = char.ToLowerInvariant(ch);
+            if ((lower >= 'a' && lower <= 'z') || (lower >= '0' && lower <= '9'))
+            {
+                sb.Append(lower);
+                prevHyphen = false;
+            }
+            else if (!prevHyphen && sb.Length > 0)
+            {
+                sb.Append('-');
+                prevHyphen = true;
+            }
+        }
+
+        var result = sb.ToString().Trim('-');
+        if (result.Length > maxLength)
+        {
+            result = result[..maxLength].Trim('-');
+        }
+
+        return result;
+    }
+
+    private static string? ValidateJsonObject(string? rawJson, string fieldName)
+    {
+        if (string.IsNullOrWhiteSpace(rawJson))
+        {
+            return null;
+        }
+
+        try
+        {
+            using var doc = JsonDocument.Parse(rawJson);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                ? null
+                : $"{fieldName} phải là một JSON object hợp lệ (ví dụ {{\"material\":\"Vải sợi carbon\"}}).";
+        }
+        catch (JsonException)
+        {
+            return $"{fieldName} không phải chuỗi JSON hợp lệ.";
+        }
+    }
+
     private static string? ValidateImageUrls(List<string>? urls)
     {
         if (urls is null)
@@ -618,6 +1325,11 @@ public class AdminCatalogService : IAdminCatalogService
             .ThenBy(i => i.SortOrder)
             .Select(i => i.Url)
             .FirstOrDefault(),
+        ImageUrls = p.Images
+            .OrderByDescending(i => i.IsPrimary)
+            .ThenBy(i => i.SortOrder)
+            .Select(i => i.Url)
+            .ToList(),
         TotalStockQty = p.Variants.Where(v => v.IsActive).Sum(v => v.StockQty),
         CreatedAt = p.CreatedAt,
         Variants = p.Variants

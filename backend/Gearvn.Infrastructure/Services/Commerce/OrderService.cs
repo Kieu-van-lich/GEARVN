@@ -615,9 +615,16 @@ public class OrderService : IOrderService
         SepayQrInfoDto? sepayQr = null;
         if (string.Equals(order.PaymentMethod, "SEPAY_VIETQR", StringComparison.OrdinalIgnoreCase))
         {
-            var bankCode = _configuration["SePay:BankCode"] ?? "MB";
-            var accountNumber = _configuration["SePay:AccountNumber"] ?? string.Empty;
-            var accountName = _configuration["SePay:AccountName"] ?? "GEARVN ATELIER";
+            var isSandbox = bool.TryParse(_configuration["SePay:SandboxMode"], out var parsedSandbox) && parsedSandbox;
+            var bankCode = isSandbox
+                ? (_configuration["SePay:Sandbox:BankCode"] ?? "MB")
+                : (_configuration["SePay:BankCode"] ?? "MB");
+            var accountNumber = isSandbox
+                ? (_configuration["SePay:Sandbox:AccountNumber"] ?? string.Empty)
+                : (_configuration["SePay:AccountNumber"] ?? string.Empty);
+            var accountName = isSandbox
+                ? (_configuration["SePay:Sandbox:AccountName"] ?? "KIEU VAN LICH (SANDBOX)")
+                : (_configuration["SePay:AccountName"] ?? "GEARVN ATELIER");
 
             sepayQr = new SepayQrInfoDto
             {
@@ -627,7 +634,8 @@ public class OrderService : IOrderService
                 Amount = order.TotalAmount,
                 TransferContent = order.OrderCode,
                 QrImageUrl =
-                    $"https://qr.sepay.vn/img?acc={Uri.EscapeDataString(accountNumber)}&bank={Uri.EscapeDataString(bankCode)}&amount={order.TotalAmount}&des={Uri.EscapeDataString(order.OrderCode)}"
+                    $"https://qr.sepay.vn/img?acc={Uri.EscapeDataString(accountNumber)}&bank={Uri.EscapeDataString(bankCode)}&amount={order.TotalAmount}&des={Uri.EscapeDataString(order.OrderCode)}",
+                IsSandbox = isSandbox
             };
         }
 

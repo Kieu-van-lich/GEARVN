@@ -19,7 +19,9 @@ namespace Gearvn.Tests;
 public class CommerceAndSepayTests
 {
     private const string TestWebhookApiKey = "test-sepay-secret-key-2026";
+    private const string TestSandboxWebhookApiKey = "test-sepay-sandbox-secret-2026";
     private const string TestAccountNumber = "0123456789";
+    private const string TestSandboxAccountNumber = "0000000001";
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
     [Fact]
@@ -559,6 +561,154 @@ public class CommerceAndSepayTests
         }
     }
 
+    [Fact]
+    public async Task SepaySandbox_SimulateSuccessRunsFullWebhookPipelineAndBlocks403WhenLive()
+    {
+        // Part A: Live mode (SandboxMode = false) -> QR is live, simulate endpoint MUST return 403 Forbidden
+        using (var liveFactory = await CreateSeededFactoryAsync(sandboxMode: false))
+        using (var liveClient = liveFactory.CreateClient())
+        {
+            Guid livePadVariantId;
+            using (var scope = liveFactory.Services.CreateScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+                livePadVariantId = (await db.ProductVariants.FirstAsync(v => v.Sku == "GVN-PADOBS-BLK")).Id;
+            }
+
+            var liveOrderResp = await liveClient.PostAsJsonAsync("/api/orders", new CreateOrderRequest
+            {
+                ShippingAddress = SampleAddress(),
+                GuestEmail = "live.sepay@gearvn.vn",
+                PaymentMethod = "SEPAY_VIETQR",
+                Items = [new CreateOrderItemRequest { VariantId = livePadVariantId, Quantity = 1 }]
+            });
+            Assert.Equal(HttpStatusCode.Created, liveOrderResp.StatusCode);
+            var liveOrder = await liveOrderResp.Content.ReadFromJsonAsync<OrderDto>(JsonOptions);
+            Assert.NotNull(liveOrder?.SepayQr);
+            Assert.False(liveOrder.SepayQr.IsSandbox);
+            Assert.Equal(TestAccountNumber, liveOrder.SepayQr.AccountNumber);
+
+            var forbiddenSim = await liveClient.PostAsJsonAsync(
+                "/api/payments/sandbox/simulate-success",
+                new SimulateSandboxPaymentRequest { OrderCode = liveOrder.OrderCode });
+            Assert.Equal(HttpStatusCode.Forbidden, forbiddenSim.StatusCode);
+
+            var liveStatusAfter = await liveClient.GetFromJsonAsync<OrderPaymentStatusDto>(
+                $"/api/orders/{liveOrder.OrderCode}/payment-status", JsonOptions);
+            Assert.Equal("UNPAID", liveStatusAfter!.PaymentStatus);
+            Assert.Equal("PENDING", liveStatusAfter.OrderStatus);
+        }
+
+        // Part B: Sandbox mode (SandboxMode = true) -> virtual STK 0000000001 + full webhook pipeline + idempotency
+        using var sandboxFactory = await CreateSeededFactoryAsync(sandboxMode: true);
+        using var sandboxClient = sandboxFactory.CreateClient();
+
+        Guid sandboxPadVariantId;
+        using (var scope = sandboxFactory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            sandboxPadVariantId = (await db.ProductVariants.FirstAsync(v => v.Sku == "GVN-PADOBS-BLK")).Id;
+        }
+
+        var orderResp = await sandboxClient.PostAsJsonAsync("/api/orders", new CreateOrderRequest
+        {
+            ShippingAddress = SampleAddress(),
+            GuestEmail = "sandbox.buyer@gearvn.vn",
+            PaymentMethod = "SEPAY_VIETQR",
+            Items = [new CreateOrderItemRequest { VariantId = sandboxPadVariantId, Quantity = 1 }]
+        });
+        Assert.Equal(HttpStatusCode.Created, orderResp.StatusCode);
+        var order = await orderResp.Content.ReadFromJsonAsync<OrderDto>(JsonOptions);
+        Assert.NotNull(order?.SepayQr);
+        Assert.True(order.SepayQr.IsSandbox);
+        Assert.Equal("MB", order.SepayQr.BankCode);
+        Assert.Equal(TestSandboxAccountNumber, order.SepayQr.AccountNumber);
+        Assert.Contains($"acc={TestSandboxAccountNumber}&bank=MB", order.SepayQr.QrImageUrl);
+
+        // Live API key must be rejected when SandboxMode = true
+        using (var wrongKeyReq = new HttpRequestMessage(HttpMethod.Post, "/api/payments/sepay-webhook")
+        {
+            Content = JsonContent.Create(new
+            {
+                id = 777001,
+                transferType = "in",
+                transferAmount = order.TotalAmount,
+                content = $"LIVE KEY {order.OrderCode}"
+            })
+        })
+        {
+            wrongKeyReq.Headers.TryAddWithoutValidation("Authorization", $"Apikey {TestWebhookApiKey}");
+            var wrongKeyResp = await sandboxClient.SendAsync(wrongKeyReq);
+            Assert.Equal(HttpStatusCode.Unauthorized, wrongKeyResp.StatusCode);
+        }
+
+        // Simulate payment success -> runs ProcessWebhookAsync with Sandbox key
+        var simResp = await sandboxClient.PostAsJsonAsync(
+            "/api/payments/sandbox/simulate-success",
+            new SimulateSandboxPaymentRequest { OrderCode = order.OrderCode });
+        Assert.Equal(HttpStatusCode.OK, simResp.StatusCode);
+        var simResult = await simResp.Content.ReadFromJsonAsync<SepayWebhookResultDto>(JsonOptions);
+        Assert.NotNull(simResult);
+        Assert.True(simResult.Success);
+        Assert.True(simResult.IsSandbox);
+        Assert.False(simResult.AlreadyProcessed);
+        Assert.Equal("processed", simResult.Status);
+        Assert.Equal(order.OrderCode, simResult.OrderCode);
+        Assert.False(string.IsNullOrWhiteSpace(simResult.ExternalTxId));
+        Assert.Equal($"SBX-{order.OrderCode}", simResult.ReferenceCode);
+
+        var statusAfterSim = await sandboxClient.GetFromJsonAsync<OrderPaymentStatusDto>(
+            $"/api/orders/{order.OrderCode}/payment-status", JsonOptions);
+        Assert.Equal("PAID", statusAfterSim!.PaymentStatus);
+        Assert.Equal("CONFIRMED", statusAfterSim.OrderStatus);
+        Assert.NotNull(statusAfterSim.PaidAt);
+
+        // Second simulate call -> idempotent (already_processed, still 1 PaymentTransaction)
+        var replaySim = await sandboxClient.PostAsJsonAsync(
+            "/api/payments/sandbox/simulate-success",
+            new SimulateSandboxPaymentRequest { OrderCode = order.OrderCode });
+        Assert.Equal(HttpStatusCode.OK, replaySim.StatusCode);
+        var replayResult = await replaySim.Content.ReadFromJsonAsync<SepayWebhookResultDto>(JsonOptions);
+        Assert.True(replayResult!.Success);
+        Assert.True(replayResult.AlreadyProcessed);
+        Assert.Equal("already_processed", replayResult.Status);
+
+        using (var scope = sandboxFactory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var txs = await db.PaymentTransactions
+                .Where(t => t.OrderId == order.Id)
+                .ToListAsync();
+            var tx = Assert.Single(txs);
+            Assert.Equal("SEPAY_SANDBOX", tx.Gateway);
+            Assert.Equal(simResult.ExternalTxId, tx.ExternalTxId);
+
+            var confirmHistory = await db.OrderStatusHistories
+                .FirstOrDefaultAsync(h => h.OrderId == order.Id && h.ToStatus == "CONFIRMED");
+            Assert.NotNull(confirmHistory);
+            Assert.Contains("[SANDBOX]", confirmHistory.Note ?? string.Empty);
+        }
+
+        // COD order cannot be simulated -> 400 BadRequest; unknown order -> 404 NotFound
+        var codOrderResp = await sandboxClient.PostAsJsonAsync("/api/orders", new CreateOrderRequest
+        {
+            ShippingAddress = SampleAddress(),
+            GuestEmail = "sandbox.cod@gearvn.vn",
+            PaymentMethod = "COD",
+            Items = [new CreateOrderItemRequest { VariantId = sandboxPadVariantId, Quantity = 1 }]
+        });
+        var codOrder = await codOrderResp.Content.ReadFromJsonAsync<OrderDto>(JsonOptions);
+        var codSim = await sandboxClient.PostAsJsonAsync(
+            "/api/payments/sandbox/simulate-success",
+            new SimulateSandboxPaymentRequest { OrderCode = codOrder!.OrderCode });
+        Assert.Equal(HttpStatusCode.BadRequest, codSim.StatusCode);
+
+        var missingSim = await sandboxClient.PostAsJsonAsync(
+            "/api/payments/sandbox/simulate-success",
+            new SimulateSandboxPaymentRequest { OrderCode = "GVN00000000XXXX" });
+        Assert.Equal(HttpStatusCode.NotFound, missingSim.StatusCode);
+    }
+
     private static ShippingAddressDto SampleAddress() => new()
     {
         ReceiverName = "Nguyen Van A",
@@ -569,9 +719,9 @@ public class CommerceAndSepayTests
         StreetDetail = "78 Hoang Hoa Tham"
     };
 
-    private static async Task<GearvnCommerceWebApplicationFactory> CreateSeededFactoryAsync()
+    private static async Task<GearvnCommerceWebApplicationFactory> CreateSeededFactoryAsync(bool sandboxMode = false)
     {
-        var factory = new GearvnCommerceWebApplicationFactory();
+        var factory = new GearvnCommerceWebApplicationFactory(sandboxMode);
         using var scope = factory.Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         await GearvnDbSeeder.SeedAsync(db, NullLogger.Instance);
@@ -581,6 +731,12 @@ public class CommerceAndSepayTests
     private sealed class GearvnCommerceWebApplicationFactory : WebApplicationFactory<Program>
     {
         private readonly string _dbName = $"gearvn-commerce-test-{Guid.NewGuid():N}";
+        private readonly bool _sandboxMode;
+
+        public GearvnCommerceWebApplicationFactory(bool sandboxMode = false)
+        {
+            _sandboxMode = sandboxMode;
+        }
 
         protected override void ConfigureWebHost(IWebHostBuilder builder)
         {
@@ -589,10 +745,15 @@ public class CommerceAndSepayTests
             builder.UseSetting("Jwt:SecretKey", "gearvn-super-secret-test-signing-key-2026-min-32-bytes!");
             builder.UseSetting("Jwt:Issuer", "Gearvn.Api");
             builder.UseSetting("Jwt:Audience", "Gearvn.Web");
+            builder.UseSetting("SePay:SandboxMode", _sandboxMode ? "true" : "false");
             builder.UseSetting("SePay:BankCode", "MB");
             builder.UseSetting("SePay:AccountNumber", TestAccountNumber);
             builder.UseSetting("SePay:AccountName", "GEARVN ATELIER");
             builder.UseSetting("SePay:WebhookApiKey", TestWebhookApiKey);
+            builder.UseSetting("SePay:Sandbox:BankCode", "MB");
+            builder.UseSetting("SePay:Sandbox:AccountNumber", TestSandboxAccountNumber);
+            builder.UseSetting("SePay:Sandbox:AccountName", "KIEU VAN LICH (SANDBOX)");
+            builder.UseSetting("SePay:Sandbox:WebhookApiKey", TestSandboxWebhookApiKey);
 
             builder.ConfigureServices(services =>
             {

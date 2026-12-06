@@ -6,17 +6,19 @@ import { useSearchParams } from "next/navigation";
 import {
   ArrowLeft,
   CheckCircle2,
+  FlaskConical,
   Loader2,
   Mail,
   Package,
   QrCode,
   Sparkles,
   Truck,
+  Zap,
 } from "lucide-react";
 import { CustomBuildDetailsDisclosure } from "@/components/shared/CustomBuildDetailsDisclosure";
 import { ApiError, apiFetch } from "@/lib/api-client";
 import { formatVnd } from "@/lib/format";
-import type { OrderDto } from "@/lib/types";
+import type { OrderDto, OrderPaymentStatusDto, SepayWebhookResultDto } from "@/lib/types";
 import { useAuthStore } from "@/stores/auth-store";
 
 const STEPS = [
@@ -40,6 +42,12 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
   const [requiresVerification, setRequiresVerification] = useState(false);
   const [notFoundError, setNotFoundError] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [isSimulatingSandbox, setIsSimulatingSandbox] = useState(false);
+  const [sandboxSimError, setSandboxSimError] = useState<string | null>(null);
+  const [sandboxTxSummary, setSandboxTxSummary] = useState<{
+    externalTxId?: string | null;
+    referenceCode?: string | null;
+  } | null>(null);
 
   const fetchOrder = useCallback(
     async (emailOverride?: string) => {
@@ -84,6 +92,50 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
   const handleLookup = (e: FormEvent) => {
     e.preventDefault();
     void fetchOrder(guestEmail);
+  };
+
+  const handleSimulateSandboxPayment = async () => {
+    if (!order || isSimulatingSandbox) return;
+    setIsSimulatingSandbox(true);
+    setSandboxSimError(null);
+    try {
+      const simRes = await apiFetch<SepayWebhookResultDto>(
+        "/api/payments/sandbox/simulate-success",
+        {
+          method: "POST",
+          skipAuth: true,
+          body: JSON.stringify({ orderCode: order.orderCode }),
+        },
+      );
+      setSandboxTxSummary({
+        externalTxId: simRes.externalTxId,
+        referenceCode: simRes.referenceCode,
+      });
+
+      const status = await apiFetch<OrderPaymentStatusDto>(
+        `/api/orders/${order.orderCode}/payment-status`,
+        { trackColdStart: false, skipAuth: true },
+      );
+      setOrder((prev) =>
+        prev
+          ? {
+              ...prev,
+              paymentStatus: status.paymentStatus,
+              orderStatus: status.orderStatus,
+              paidAt: status.paidAt,
+              sepayTransactionId: simRes.externalTxId ?? prev.sepayTransactionId,
+            }
+          : prev,
+      );
+    } catch (err) {
+      setSandboxSimError(
+        err instanceof Error
+          ? err.message
+          : "Không thể mô phỏng thanh toán SePay Sandbox.",
+      );
+    } finally {
+      setIsSimulatingSandbox(false);
+    }
   };
 
   if (isLoading) {
@@ -297,32 +349,118 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
           {/* Unpaid SePay QR */}
           {order.paymentMethod === "SEPAY_VIETQR" &&
             order.paymentStatus !== "PAID" &&
+            order.orderStatus !== "CANCELLED" &&
             order.sepayQr && (
-              <div className="mt-6 flex flex-wrap items-center gap-5 rounded-xl border border-[#D84A2E]/40 bg-[#D84A2E]/10 p-4">
-                <div className="rounded-xl bg-[#F5F2EC] p-2">
-                  <img
-                    src={order.sepayQr.qrImageUrl}
-                    alt="QR SePay"
-                    className="h-28 w-28 object-contain"
-                  />
+              <div className="mt-6 space-y-3 rounded-xl border border-[#D84A2E]/40 bg-[#D84A2E]/10 p-4">
+                {order.sepayQr.isSandbox && (
+                  <div
+                    data-testid="sepay-sandbox-badge"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+                  >
+                    <span className="font-mono-tech inline-flex items-center gap-1.5 font-bold uppercase tracking-wider text-amber-300">
+                      <FlaskConical className="h-3.5 w-3.5" />
+                      <span>CHẾ ĐỘ THỬ NGHIỆM · SEPAY SANDBOX</span>
+                    </span>
+                    <span className="text-amber-100/85">
+                      STK ảo{" "}
+                      <strong className="font-mono-tech text-amber-200">
+                        {order.sepayQr.accountNumber || "0000000001"}
+                      </strong>{" "}
+                      — không trừ tiền thật.
+                    </span>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-5">
+                  <div className="space-y-2.5">
+                    <div className="rounded-xl bg-[#F5F2EC] p-2">
+                      <img
+                        src={order.sepayQr.qrImageUrl}
+                        alt="QR SePay"
+                        className="h-28 w-28 object-contain"
+                      />
+                    </div>
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1.5 text-xs">
+                    <p className="flex items-center gap-1.5 font-semibold text-[#F4F1EB]">
+                      <QrCode className="h-4 w-4 text-[#D84A2E]" />
+                      <span>Đơn hàng đang chờ thanh toán SePay VietQR</span>
+                    </p>
+                    <p className="text-[#9E9A91]">
+                      Ngân hàng:{" "}
+                      <span className="font-mono-tech font-semibold text-[#F4F1EB]">
+                        {order.sepayQr.bankCode} — {order.sepayQr.accountName} ({order.sepayQr.accountNumber})
+                      </span>
+                    </p>
+                    <p className="text-[#9E9A91]">
+                      Nội dung chuyển khoản:{" "}
+                      <span className="font-mono-tech font-bold text-[#F4F1EB]">
+                        {order.sepayQr.transferContent}
+                      </span>
+                    </p>
+                    <p className="text-[#9E9A91]">
+                      Số tiền:{" "}
+                      <span className="font-mono-tech font-bold text-[#D84A2E]">
+                        {formatVnd(order.sepayQr.amount)}
+                      </span>
+                    </p>
+                  </div>
                 </div>
-                <div className="space-y-1 text-xs">
-                  <p className="flex items-center gap-1.5 font-semibold text-[#F4F1EB]">
-                    <QrCode className="h-4 w-4 text-[#D84A2E]" />
-                    <span>Đơn hàng đang chờ thanh toán SePay VietQR</span>
+
+                {order.sepayQr.isSandbox && (
+                  <div className="space-y-2 border-t border-white/10 pt-3">
+                    <button
+                      type="button"
+                      data-testid="sepay-sandbox-simulate-btn"
+                      disabled={isSimulatingSandbox}
+                      onClick={() => void handleSimulateSandboxPayment()}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-[#0A0A0C] transition-colors hover:bg-amber-400 disabled:opacity-60"
+                    >
+                      {isSimulatingSandbox ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Zap className="h-4 w-4" />
+                      )}
+                      <span>
+                        {isSimulatingSandbox
+                          ? "Đang gửi webhook giả lập..."
+                          : "Mô phỏng thanh toán thành công"}
+                      </span>
+                    </button>
+                    {sandboxSimError && (
+                      <p
+                        role="alert"
+                        className="rounded-lg border border-red-400/35 bg-red-500/15 px-3 py-2 text-xs text-red-200"
+                      >
+                        {sandboxSimError}
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+
+          {order.paymentMethod === "SEPAY_VIETQR" &&
+            order.paymentStatus === "PAID" && (
+              <div className="mt-6 flex items-start gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4">
+                <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
+                <div className="space-y-1">
+                  <p className="font-heading text-sm font-semibold text-emerald-300">
+                    Thanh toán SePay VietQR thành công!
                   </p>
-                  <p className="text-[#9E9A91]">
-                    Nội dung chuyển khoản:{" "}
-                    <span className="font-mono-tech font-bold text-[#F4F1EB]">
-                      {order.sepayQr.transferContent}
-                    </span>
-                  </p>
-                  <p className="text-[#9E9A91]">
-                    Số tiền:{" "}
-                    <span className="font-mono-tech font-bold text-[#D84A2E]">
-                      {formatVnd(order.sepayQr.amount)}
-                    </span>
-                  </p>
+                  {(sandboxTxSummary?.externalTxId || order.sepayTransactionId) && (
+                    <p
+                      data-testid="sepay-tx-confirmation"
+                      className="font-mono-tech text-xs text-emerald-200"
+                    >
+                      Mã giao dịch{order.sepayQr?.isSandbox ? " giả lập (Sandbox)" : ""}:{" "}
+                      <strong>
+                        {sandboxTxSummary?.referenceCode
+                          ? `${sandboxTxSummary.referenceCode} (#${sandboxTxSummary.externalTxId ?? order.sepayTransactionId})`
+                          : `#${sandboxTxSummary?.externalTxId ?? order.sepayTransactionId}`}
+                      </strong>
+                    </p>
+                  )}
                 </div>
               </div>
             )}

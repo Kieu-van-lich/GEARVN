@@ -47,14 +47,27 @@ export function formatSpecLabel(key: string): string {
   return getSpecLabel(key);
 }
 
+export function slugifyVi(input: string): string {
+  return input
+    .trim()
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "d")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
 export function getFallbackProductImage(slug: string, primaryImageUrl?: string | null): string {
+  const cleanedUrl = primaryImageUrl?.trim();
   if (
-    primaryImageUrl &&
-    (primaryImageUrl.startsWith("http://") ||
-      primaryImageUrl.startsWith("https://") ||
-      primaryImageUrl.startsWith("/images/"))
+    cleanedUrl &&
+    (cleanedUrl.startsWith("http://") ||
+      cleanedUrl.startsWith("https://") ||
+      cleanedUrl.startsWith("/"))
   ) {
-    return primaryImageUrl;
+    return cleanedUrl;
   }
   if (slug.includes("k75")) {
     return "/images/products/gearvn-k75-pro/01-obsidian.webp";
@@ -86,7 +99,7 @@ export function getFallbackProductImage(slug: string, primaryImageUrl?: string |
   if (slug.includes("stand") || slug.includes("gia")) {
     return "/images/products/gearvn-stand-cnc/01-six-level.webp";
   }
-  return "/images/products/gearvn-k75-pro/01-obsidian.webp";
+  return "/images/products/placeholder-gear.svg";
 }
 
 export function parseSpecsRecord(specsJson?: string | null): Record<string, string> {

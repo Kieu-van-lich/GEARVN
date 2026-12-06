@@ -67,6 +67,7 @@ export interface ProductSummaryDto {
   model3DType: string;
   model3DUrl?: string | null;
   primaryImageUrl?: string | null;
+  imageUrls?: string[];
   totalStockQty: number;
   averageRating: number;
   reviewCount: number;
@@ -213,6 +214,18 @@ export interface SepayQrInfoDto {
   amount: number;
   transferContent: string;
   qrImageUrl: string;
+  isSandbox?: boolean;
+}
+
+export interface SepayWebhookResultDto {
+  success: boolean;
+  status: string;
+  alreadyProcessed: boolean;
+  orderCode?: string | null;
+  message?: string | null;
+  externalTxId?: string | null;
+  referenceCode?: string | null;
+  isSandbox?: boolean;
 }
 
 export interface OrderDto {
@@ -542,6 +555,36 @@ export interface AdminVariantDto {
   isActive: boolean;
 }
 
+export interface AdminCategoryDto {
+  id: string;
+  name: string;
+  slug: string;
+  parentId?: string | null;
+  description?: string | null;
+  specSchemaJson?: string | null;
+  sortOrder: number;
+  isActive: boolean;
+  productCount: number;
+}
+
+export interface CreateAdminCategoryRequest {
+  name: string;
+  slug?: string | null;
+  parentId?: string | null;
+  description?: string | null;
+  specSchemaJson?: string | null;
+  sortOrder?: number | null;
+  isActive?: boolean;
+}
+
+export interface UpdateAdminCategoryRequest {
+  name?: string | null;
+  description?: string | null;
+  specSchemaJson?: string | null;
+  sortOrder?: number | null;
+  isActive?: boolean | null;
+}
+
 export interface AdminProductSummaryDto {
   id: string;
   name: string;
@@ -560,6 +603,7 @@ export interface AdminProductSummaryDto {
   model3DUrl?: string | null;
   status: string;
   primaryImageUrl?: string | null;
+  imageUrls?: string[];
   totalStockQty: number;
   createdAt: string;
   variants: AdminVariantDto[];
@@ -581,10 +625,14 @@ export interface CreateAdminProductRequest {
   model3DUrl?: string | null;
   status: string;
   imageUrls?: string[] | null;
+  initialStockQty?: number | null;
+  initialVariantName?: string | null;
+  initialSku?: string | null;
 }
 
 export interface UpdateAdminProductRequest {
   categoryId?: string | null;
+  categorySlug?: string | null;
   name?: string | null;
   brand?: string | null;
   basePrice?: number | null;
