@@ -660,11 +660,14 @@ export interface CreateAdminVariantRequest {
 }
 
 export interface UpdateAdminVariantRequest {
+  sku?: string | null;
+  variantCode?: string | null;
   name?: string | null;
   swatchPrimary?: string | null;
   swatchAccent?: string | null;
   pbrConfigJson?: string | null;
   priceOverride?: number | null;
+  clearPriceOverride?: boolean;
   stockQty?: number | null;
   isActive?: boolean | null;
 }

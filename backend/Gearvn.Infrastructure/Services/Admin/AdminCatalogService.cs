@@ -962,32 +962,124 @@ public class AdminCatalogService : IAdminCatalogService
             return CommerceResult<AdminVariantDto>.Failure(404, "Không tìm thấy biến thể sản phẩm.");
         }
 
-        if (!string.IsNullOrWhiteSpace(request.Name))
+        string? nextSku = null;
+        if (request.Sku is not null)
         {
-            variant.Name = request.Name.Trim();
+            nextSku = request.Sku.Trim().ToUpperInvariant();
+            if (string.IsNullOrWhiteSpace(nextSku))
+            {
+                return CommerceResult<AdminVariantDto>.Failure(400, "SKU biến thể không được để trống.");
+            }
+            if (nextSku.Length > 64)
+            {
+                return CommerceResult<AdminVariantDto>.Failure(400, "SKU biến thể không được vượt quá 64 ký tự.");
+            }
+
+            var skuConflict = await _db.ProductVariants
+                .AsNoTracking()
+                .AnyAsync(v => v.Id != variantId && v.Sku.ToUpper() == nextSku, ct);
+            if (skuConflict)
+            {
+                return CommerceResult<AdminVariantDto>.Failure(409, $"SKU '{nextSku}' đã tồn tại ở biến thể khác.");
+            }
+        }
+
+        string? nextVariantCode = null;
+        if (request.VariantCode is not null)
+        {
+            nextVariantCode = request.VariantCode.Trim();
+            if (string.IsNullOrWhiteSpace(nextVariantCode))
+            {
+                return CommerceResult<AdminVariantDto>.Failure(400, "VariantCode không được để trống.");
+            }
+            if (nextVariantCode.Length > 64)
+            {
+                return CommerceResult<AdminVariantDto>.Failure(400, "VariantCode không được vượt quá 64 ký tự.");
+            }
+
+            var nextVariantCodeLower = nextVariantCode.ToLowerInvariant();
+            var codeConflict = await _db.ProductVariants
+                .AsNoTracking()
+                .AnyAsync(v =>
+                    v.ProductId == variant.ProductId &&
+                    v.Id != variantId &&
+                    v.VariantCode.ToLower() == nextVariantCodeLower, ct);
+            if (codeConflict)
+            {
+                return CommerceResult<AdminVariantDto>.Failure(409, $"VariantCode '{nextVariantCode}' đã tồn tại trong sản phẩm này.");
+            }
+        }
+
+        string? nextName = null;
+        if (request.Name is not null)
+        {
+            nextName = request.Name.Trim();
+            if (string.IsNullOrWhiteSpace(nextName))
+            {
+                return CommerceResult<AdminVariantDto>.Failure(400, "Tên biến thể không được để trống.");
+            }
+            if (nextName.Length > 150)
+            {
+                return CommerceResult<AdminVariantDto>.Failure(400, "Tên biến thể không được vượt quá 150 ký tự.");
+            }
+        }
+
+        if (!request.ClearPriceOverride && request.PriceOverride.HasValue && request.PriceOverride.Value < 0)
+        {
+            return CommerceResult<AdminVariantDto>.Failure(400, "Giá riêng biến thể không hợp lệ.");
+        }
+
+        if (request.StockQty.HasValue && request.StockQty.Value < 0)
+        {
+            return CommerceResult<AdminVariantDto>.Failure(400, "Tồn kho biến thể không hợp lệ.");
+        }
+
+        if (request.SwatchPrimary is not null && request.SwatchPrimary.Trim().Length > 20)
+        {
+            return CommerceResult<AdminVariantDto>.Failure(400, "Mã màu chính (SwatchPrimary) không được vượt quá 20 ký tự.");
+        }
+
+        if (request.SwatchAccent is not null && request.SwatchAccent.Trim().Length > 20)
+        {
+            return CommerceResult<AdminVariantDto>.Failure(400, "Mã màu phụ (SwatchAccent) không được vượt quá 20 ký tự.");
+        }
+
+        if (nextSku is not null)
+        {
+            variant.Sku = nextSku;
+        }
+        if (nextVariantCode is not null)
+        {
+            variant.VariantCode = nextVariantCode;
+        }
+        if (nextName is not null)
+        {
+            variant.Name = nextName;
         }
         if (request.SwatchPrimary is not null)
         {
-            variant.SwatchPrimary = request.SwatchPrimary.Trim();
+            var trimmedPrimary = request.SwatchPrimary.Trim();
+            variant.SwatchPrimary = string.IsNullOrWhiteSpace(trimmedPrimary) ? null : trimmedPrimary;
         }
         if (request.SwatchAccent is not null)
         {
-            variant.SwatchAccent = request.SwatchAccent.Trim();
+            var trimmedAccent = request.SwatchAccent.Trim();
+            variant.SwatchAccent = string.IsNullOrWhiteSpace(trimmedAccent) ? null : trimmedAccent;
         }
         if (request.PbrConfigJson is not null)
         {
             variant.PbrConfigJson = request.PbrConfigJson;
         }
-        if (request.PriceOverride.HasValue)
+        if (request.ClearPriceOverride)
+        {
+            variant.PriceOverride = null;
+        }
+        else if (request.PriceOverride.HasValue)
         {
             variant.PriceOverride = request.PriceOverride.Value;
         }
         if (request.StockQty.HasValue)
         {
-            if (request.StockQty.Value < 0)
-            {
-                return CommerceResult<AdminVariantDto>.Failure(400, "Tồn kho biến thể không hợp lệ.");
-            }
             variant.StockQty = request.StockQty.Value;
         }
         if (request.IsActive.HasValue)

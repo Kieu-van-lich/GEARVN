@@ -195,11 +195,14 @@ public class CreateAdminVariantRequest
 
 public class UpdateAdminVariantRequest
 {
+    public string? Sku { get; set; }
+    public string? VariantCode { get; set; }
     public string? Name { get; set; }
     public string? SwatchPrimary { get; set; }
     public string? SwatchAccent { get; set; }
     public string? PbrConfigJson { get; set; }
     public long? PriceOverride { get; set; }
+    public bool ClearPriceOverride { get; set; }
     public int? StockQty { get; set; }
     public bool? IsActive { get; set; }
 }

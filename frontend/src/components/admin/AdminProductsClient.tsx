@@ -109,6 +109,22 @@ export function AdminProductsClient() {
   // Inline variant draft edits keyed by variantId
   const [variantEdits, setVariantEdits] = useState<Record<string, { stockQty: string; priceOverride: string }>>({});
 
+  // Full Variant Edit Modal
+  const [editingVariant, setEditingVariant] = useState<{
+    productName: string;
+    basePrice: number;
+    variant: AdminVariantDto;
+  } | null>(null);
+  const [editVarSku, setEditVarSku] = useState("");
+  const [editVarCode, setEditVarCode] = useState("");
+  const [editVarName, setEditVarName] = useState("");
+  const [editVarStock, setEditVarStock] = useState("0");
+  const [editVarPriceOverride, setEditVarPriceOverride] = useState("");
+  const [editVarSwatchPrimary, setEditVarSwatchPrimary] = useState("#232429");
+  const [editVarIsActive, setEditVarIsActive] = useState(true);
+  const [isSavingVariantModal, setIsSavingVariantModal] = useState(false);
+  const [editVarError, setEditVarError] = useState<string | null>(null);
+
   // Tab 2: Custom Components state
   const [compProductSlug, setCompProductSlug] = useState("gearvn-k75-pro");
   const [components, setComponents] = useState<AdminCustomComponentDto[]>([]);
@@ -554,19 +570,101 @@ export function AdminProductsClient() {
     }
   };
 
+  const openEditVariantModal = (prod: AdminProductSummaryDto, variant: AdminVariantDto) => {
+    setEditingVariant({
+      productName: prod.name,
+      basePrice: prod.basePrice,
+      variant,
+    });
+    setEditVarSku(variant.sku);
+    setEditVarCode(variant.variantCode);
+    setEditVarName(variant.name);
+    setEditVarStock(String(variant.stockQty));
+    setEditVarPriceOverride(variant.priceOverride != null ? String(variant.priceOverride) : "");
+    setEditVarSwatchPrimary(variant.swatchPrimary || "#232429");
+    setEditVarIsActive(variant.isActive);
+    setEditVarError(null);
+  };
+
+  const handleSaveVariantModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin || !editingVariant || isSavingVariantModal) return;
+    setIsSavingVariantModal(true);
+    setEditVarError(null);
+    setNotice(null);
+
+    const trimmedPrice = editVarPriceOverride.trim();
+    const parsedStock = Number(editVarStock);
+    if (Number.isNaN(parsedStock) || parsedStock < 0) {
+      setEditVarError("Tồn kho biến thể không hợp lệ.");
+      setIsSavingVariantModal(false);
+      return;
+    }
+
+    if (trimmedPrice && (Number.isNaN(Number(trimmedPrice)) || Number(trimmedPrice) < 0)) {
+      setEditVarError("Giá riêng biến thể không hợp lệ.");
+      setIsSavingVariantModal(false);
+      return;
+    }
+
+    try {
+      const req: UpdateAdminVariantRequest = {
+        sku: editVarSku.trim(),
+        variantCode: editVarCode.trim(),
+        name: editVarName.trim(),
+        stockQty: Math.trunc(parsedStock),
+        priceOverride: trimmedPrice ? Number(trimmedPrice) : null,
+        clearPriceOverride: trimmedPrice === "",
+        swatchPrimary: editVarSwatchPrimary.trim(),
+        isActive: editVarIsActive,
+      };
+      const updated = await apiFetch<AdminVariantDto>(
+        `/api/admin/variants/${editingVariant.variant.id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify(req),
+        },
+      );
+      setVariantEdits((prev) => {
+        const next = { ...prev };
+        delete next[editingVariant.variant.id];
+        return next;
+      });
+      setEditingVariant(null);
+      setNotice({
+        type: "success",
+        text: `Đã cập nhật đầy đủ biến thể "${updated.name}" (${updated.sku}).`,
+      });
+      await loadProducts();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Không thể cập nhật biến thể.";
+      setEditVarError(msg);
+      setNotice({ type: "error", text: msg });
+    } finally {
+      setIsSavingVariantModal(false);
+    }
+  };
+
   const handleQuickSaveVariant = async (variant: AdminVariantDto) => {
     if (!isAdmin) return;
     const draft = variantEdits[variant.id];
     if (!draft) return;
 
+    const trimmedPrice = draft.priceOverride.trim();
     try {
       const req: UpdateAdminVariantRequest = {
         stockQty: Math.max(0, Number(draft.stockQty) || 0),
-        priceOverride: draft.priceOverride.trim() ? Number(draft.priceOverride) : null,
+        priceOverride: trimmedPrice ? Number(trimmedPrice) : null,
+        clearPriceOverride: trimmedPrice === "",
       };
       await apiFetch<AdminVariantDto>(`/api/admin/variants/${variant.id}`, {
         method: "PATCH",
         body: JSON.stringify(req),
+      });
+      setVariantEdits((prev) => {
+        const next = { ...prev };
+        delete next[variant.id];
+        return next;
       });
       setNotice({ type: "success", text: `Đã cập nhật tồn kho / giá cho ${variant.sku}.` });
       await loadProducts();
@@ -578,16 +676,26 @@ export function AdminProductsClient() {
     }
   };
 
-  const handleDeactivateVariant = async (variant: AdminVariantDto) => {
+  const handleToggleVariantActive = async (variant: AdminVariantDto) => {
     if (!isAdmin) return;
+    setNotice(null);
+    const nextIsActive = !variant.isActive;
     try {
-      await apiFetch<void>(`/api/admin/variants/${variant.id}`, { method: "DELETE" });
-      setNotice({ type: "success", text: `Đã ngừng kích hoạt biến thể ${variant.sku}.` });
+      const updated = await apiFetch<AdminVariantDto>(`/api/admin/variants/${variant.id}`, {
+        method: "PATCH",
+        body: JSON.stringify({ isActive: nextIsActive } satisfies UpdateAdminVariantRequest),
+      });
+      setNotice({
+        type: "success",
+        text: nextIsActive
+          ? `Đã mở bán lại biến thể ${updated.sku} (tồn kho: ${updated.stockQty}).`
+          : `Đã tạm ngưng bán biến thể ${updated.sku} (giữ nguyên tồn kho: ${updated.stockQty}).`,
+      });
       await loadProducts();
     } catch (err) {
       setNotice({
         type: "error",
-        text: err instanceof Error ? err.message : "Không thể ẩn biến thể.",
+        text: err instanceof Error ? err.message : "Không thể đổi trạng thái biến thể.",
       });
     }
   };
@@ -1005,12 +1113,26 @@ export function AdminProductsClient() {
                                 key={v.id}
                                 className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/5 bg-[#0A0A0C]/70 px-3 py-2 text-xs"
                               >
-                                <div className="min-w-0">
-                                  <span className="font-semibold">{v.name}</span>{" "}
-                                  <span className="font-mono-tech text-[#9E9A91]">({v.sku})</span>
-                                  {!v.isActive && (
-                                    <span className="ml-2 text-[10px] text-red-300">INACTIVE</span>
-                                  )}
+                                <div className="flex min-w-0 items-center gap-2">
+                                  <span
+                                    className="h-3.5 w-3.5 shrink-0 rounded-full border border-white/25"
+                                    style={{ backgroundColor: v.swatchPrimary || "#232429" }}
+                                    title={v.swatchPrimary || "#232429"}
+                                  />
+                                  <div className="min-w-0">
+                                    <span className="font-semibold">{v.name}</span>{" "}
+                                    <span className="font-mono-tech text-[#9E9A91]">
+                                      ({v.sku} · {v.variantCode})
+                                    </span>
+                                    {!v.isActive && (
+                                      <span
+                                        data-testid={`variant-inactive-badge-${v.id}`}
+                                        className="ml-2 rounded bg-red-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-red-300"
+                                      >
+                                        Ngưng bán
+                                      </span>
+                                    )}
+                                  </div>
                                 </div>
 
                                 <div className="flex flex-wrap items-center gap-2">
@@ -1056,10 +1178,31 @@ export function AdminProductsClient() {
                                       </button>
                                       <button
                                         type="button"
-                                        onClick={() => void handleDeactivateVariant(v)}
-                                        className="rounded-lg border border-red-400/35 px-2 py-1 text-[11px] text-red-200"
+                                        data-testid={`admin-edit-variant-${v.id}`}
+                                        onClick={() => openEditVariantModal(prod, v)}
+                                        className="inline-flex items-center gap-1 rounded-lg border border-white/15 px-2 py-1 text-[11px] text-[#F4F1EB] hover:border-[#D84A2E]"
                                       >
-                                        Ngừng
+                                        <Edit3 className="h-3 w-3" />
+                                        <span>Sửa</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        data-testid={`admin-toggle-variant-${v.id}`}
+                                        onClick={() => void handleToggleVariantActive(v)}
+                                        className={
+                                          v.isActive
+                                            ? "rounded-lg border border-red-400/35 px-2 py-1 text-[11px] text-red-200 hover:bg-red-500/15"
+                                            : "inline-flex items-center gap-1 rounded-lg border border-emerald-400/45 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 hover:bg-emerald-500/25"
+                                        }
+                                      >
+                                        {v.isActive ? (
+                                          <span>Ngưng</span>
+                                        ) : (
+                                          <>
+                                            <RotateCcw className="h-3 w-3" />
+                                            <span>Mở bán lại</span>
+                                          </>
+                                        )}
                                       </button>
                                     </>
                                   )}
@@ -1763,6 +1906,163 @@ export function AdminProductsClient() {
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Variant Full Edit Modal */}
+      {editingVariant && isAdmin && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          role="dialog"
+          aria-modal="true"
+          data-testid="edit-variant-modal"
+        >
+          <form
+            onSubmit={(e) => void handleSaveVariantModal(e)}
+            className="w-full max-w-lg space-y-4 rounded-3xl border border-white/15 bg-[#131317] p-6 text-[#F4F1EB]"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="font-heading text-lg font-bold">Cập nhật Biến thể</h2>
+                <p className="mt-0.5 text-xs text-[#9E9A91]">
+                  {editingVariant.productName} · Giá gốc: {formatVnd(editingVariant.basePrice)}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isSavingVariantModal}
+                onClick={() => setEditingVariant(null)}
+              >
+                <X className="h-5 w-5 text-[#9E9A91]" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-[11px] text-[#9E9A91]">
+                <span>SKU *</span>
+                <input
+                  required
+                  maxLength={64}
+                  data-testid="edit-variant-sku"
+                  value={editVarSku}
+                  onChange={(e) => setEditVarSku(e.target.value)}
+                  placeholder="GVN-SKU-01"
+                  className="font-mono-tech w-full rounded-xl border border-white/15 bg-[#0A0A0C] px-3 py-2 text-xs text-[#F4F1EB]"
+                />
+              </label>
+
+              <label className="space-y-1 text-[11px] text-[#9E9A91]">
+                <span>VariantCode *</span>
+                <input
+                  required
+                  maxLength={64}
+                  data-testid="edit-variant-code"
+                  value={editVarCode}
+                  onChange={(e) => setEditVarCode(e.target.value)}
+                  placeholder="obsidian-black"
+                  className="font-mono-tech w-full rounded-xl border border-white/15 bg-[#0A0A0C] px-3 py-2 text-xs text-[#F4F1EB]"
+                />
+              </label>
+
+              <label className="space-y-1 text-[11px] text-[#9E9A91] sm:col-span-2">
+                <span>Tên biến thể *</span>
+                <input
+                  required
+                  maxLength={150}
+                  data-testid="edit-variant-name"
+                  value={editVarName}
+                  onChange={(e) => setEditVarName(e.target.value)}
+                  placeholder="Stealth Carbon / Đen nhám..."
+                  className="w-full rounded-xl border border-white/15 bg-[#0A0A0C] px-3 py-2 text-xs text-[#F4F1EB]"
+                />
+              </label>
+
+              <label className="space-y-1 text-[11px] text-[#9E9A91]">
+                <span>Tồn kho *</span>
+                <input
+                  required
+                  type="number"
+                  min={0}
+                  data-testid="edit-variant-stock"
+                  value={editVarStock}
+                  onChange={(e) => setEditVarStock(e.target.value)}
+                  className="w-full rounded-xl border border-white/15 bg-[#0A0A0C] px-3 py-2 text-xs text-[#F4F1EB]"
+                />
+              </label>
+
+              <label className="space-y-1 text-[11px] text-[#9E9A91]">
+                <span>Giá riêng VNĐ (bỏ trống = dùng giá gốc)</span>
+                <input
+                  type="number"
+                  min={0}
+                  data-testid="edit-variant-price"
+                  value={editVarPriceOverride}
+                  onChange={(e) => setEditVarPriceOverride(e.target.value)}
+                  placeholder={String(editingVariant.basePrice)}
+                  className="w-full rounded-xl border border-white/15 bg-[#0A0A0C] px-3 py-2 text-xs text-[#F4F1EB]"
+                />
+              </label>
+
+              <label className="space-y-1 text-[11px] text-[#9E9A91]">
+                <span>Màu hiển thị (#Hex)</span>
+                <div className="flex items-center gap-2">
+                  <span
+                    className="h-8 w-8 shrink-0 rounded-lg border border-white/20"
+                    style={{ backgroundColor: editVarSwatchPrimary || "#232429" }}
+                  />
+                  <input
+                    maxLength={20}
+                    data-testid="edit-variant-swatch"
+                    value={editVarSwatchPrimary}
+                    onChange={(e) => setEditVarSwatchPrimary(e.target.value)}
+                    placeholder="#232429"
+                    className="font-mono-tech w-full rounded-xl border border-white/15 bg-[#0A0A0C] px-3 py-2 text-xs text-[#F4F1EB]"
+                  />
+                </div>
+              </label>
+
+              <div className="flex items-end pb-1">
+                <label className="flex items-center gap-2 text-xs text-[#F4F1EB]">
+                  <input
+                    type="checkbox"
+                    data-testid="edit-variant-active"
+                    checked={editVarIsActive}
+                    onChange={(e) => setEditVarIsActive(e.target.checked)}
+                  />
+                  <span>Đang mở bán</span>
+                </label>
+              </div>
+            </div>
+
+            {editVarError && (
+              <p
+                role="alert"
+                data-testid="edit-variant-error"
+                className="rounded-xl border border-red-400/40 bg-red-500/15 px-3 py-2 text-xs text-red-200"
+              >
+                {editVarError}
+              </p>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={isSavingVariantModal}
+                onClick={() => setEditingVariant(null)}
+                className="rounded-xl border border-white/15 px-4 py-2 text-xs"
+              >
+                Hủy
+              </button>
+              <button
+                type="submit"
+                data-testid="save-variant-modal-btn"
+                disabled={isSavingVariantModal}
+                className="rounded-xl bg-[#D84A2E] px-5 py-2 text-xs font-semibold text-[#F4F1EB] hover:bg-[#EA5A3D] disabled:opacity-60"
+              >
+                {isSavingVariantModal ? "Đang lưu..." : "Lưu biến thể"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
 

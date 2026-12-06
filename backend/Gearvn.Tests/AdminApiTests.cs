@@ -866,6 +866,138 @@ public class AdminApiTests
         Assert.True(await db.ProductVariants.AnyAsync(v => v.ProductId == created.Id));
     }
 
+    [Fact]
+    public async Task AdminVariant_ToggleActivePreservesStockAndFullEditValidatesDuplicates()
+    {
+        using var factory = await CreateSeededFactoryAsync();
+        using var adminClient = await CreateAuthenticatedClientAsync(factory, "admin@gearvn.vn", "Admin@123!");
+
+        var prodResp = await adminClient.PostAsJsonAsync("/api/admin/products", new CreateAdminProductRequest
+        {
+            CategorySlug = "lot-chuot",
+            Name = "Variant Test Pad",
+            Slug = "variant-test-pad",
+            Brand = "GEARVN",
+            BasePrice = 500_000,
+            IsCustomizable3D = false,
+            IsExperienceable = false,
+            Model3DType = "NONE",
+            Status = "ACTIVE"
+        });
+        Assert.Equal(HttpStatusCode.Created, prodResp.StatusCode);
+        var prod = await prodResp.Content.ReadFromJsonAsync<AdminProductSummaryDto>(JsonOptions);
+        Assert.NotNull(prod);
+
+        var v1 = await (await adminClient.PostAsJsonAsync($"/api/admin/products/{prod.Id}/variants", new CreateAdminVariantRequest
+        {
+            Sku = "GVN-VTEST-01",
+            VariantCode = "vtest-black",
+            Name = "Black Edition",
+            SwatchPrimary = "#141518",
+            StockQty = 12,
+            IsActive = true
+        })).Content.ReadFromJsonAsync<AdminVariantDto>(JsonOptions);
+
+        var v2 = await (await adminClient.PostAsJsonAsync($"/api/admin/products/{prod.Id}/variants", new CreateAdminVariantRequest
+        {
+            Sku = "GVN-VTEST-02",
+            VariantCode = "vtest-white",
+            Name = "White Edition",
+            SwatchPrimary = "#F4F1EB",
+            StockQty = 8,
+            IsActive = true
+        })).Content.ReadFromJsonAsync<AdminVariantDto>(JsonOptions);
+        Assert.NotNull(v1);
+        Assert.NotNull(v2);
+
+        // 1. Deactivate v1 via PATCH -> IsActive = false, StockQty preserved (12), product TotalStockQty drops 20 -> 8
+        var offResp = await adminClient.PatchAsJsonAsync($"/api/admin/variants/{v1.Id}", new UpdateAdminVariantRequest
+        {
+            IsActive = false
+        });
+        Assert.Equal(HttpStatusCode.OK, offResp.StatusCode);
+        var v1Off = await offResp.Content.ReadFromJsonAsync<AdminVariantDto>(JsonOptions);
+        Assert.False(v1Off!.IsActive);
+        Assert.Equal(12, v1Off.StockQty);
+
+        var prodWhileOff = (await adminClient.GetFromJsonAsync<PagedResult<AdminProductSummaryDto>>(
+            "/api/admin/products?search=variant-test-pad", JsonOptions))!.Items.Single();
+        Assert.Equal(8, prodWhileOff.TotalStockQty);
+
+        // 2. Reactivate v1 via PATCH -> IsActive = true, StockQty preserved (12), product TotalStockQty returns to 20
+        var onResp = await adminClient.PatchAsJsonAsync($"/api/admin/variants/{v1.Id}", new UpdateAdminVariantRequest
+        {
+            IsActive = true
+        });
+        Assert.Equal(HttpStatusCode.OK, onResp.StatusCode);
+        var v1On = await onResp.Content.ReadFromJsonAsync<AdminVariantDto>(JsonOptions);
+        Assert.True(v1On!.IsActive);
+        Assert.Equal(12, v1On.StockQty);
+
+        var prodAfterOn = (await adminClient.GetFromJsonAsync<PagedResult<AdminProductSummaryDto>>(
+            "/api/admin/products?search=variant-test-pad", JsonOptions))!.Items.Single();
+        Assert.Equal(20, prodAfterOn.TotalStockQty);
+
+        // 3. Full edit: Sku (trimmed & uppercased), VariantCode, Name, StockQty, PriceOverride, SwatchPrimary
+        var fullEditResp = await adminClient.PatchAsJsonAsync($"/api/admin/variants/{v1.Id}", new UpdateAdminVariantRequest
+        {
+            Sku = "  gvn-vtest-renamed  ",
+            VariantCode = "vtest-stealth-v2",
+            Name = "Stealth V2 Edition",
+            StockQty = 19,
+            PriceOverride = 550_000,
+            SwatchPrimary = "#D84A2E",
+            IsActive = true
+        });
+        Assert.Equal(HttpStatusCode.OK, fullEditResp.StatusCode);
+        var v1Edited = await fullEditResp.Content.ReadFromJsonAsync<AdminVariantDto>(JsonOptions);
+        Assert.Equal("GVN-VTEST-RENAMED", v1Edited!.Sku);
+        Assert.Equal("vtest-stealth-v2", v1Edited.VariantCode);
+        Assert.Equal("Stealth V2 Edition", v1Edited.Name);
+        Assert.Equal(19, v1Edited.StockQty);
+        Assert.Equal(550_000L, v1Edited.PriceOverride);
+        Assert.Equal(550_000L, v1Edited.EffectivePrice);
+        Assert.Equal("#D84A2E", v1Edited.SwatchPrimary);
+
+        // 4. Clear PriceOverride -> null & falls back to BasePrice (500,000), keeping StockQty = 19
+        var clearPriceResp = await adminClient.PatchAsJsonAsync($"/api/admin/variants/{v1.Id}", new UpdateAdminVariantRequest
+        {
+            ClearPriceOverride = true
+        });
+        Assert.Equal(HttpStatusCode.OK, clearPriceResp.StatusCode);
+        var v1Cleared = await clearPriceResp.Content.ReadFromJsonAsync<AdminVariantDto>(JsonOptions);
+        Assert.Null(v1Cleared!.PriceOverride);
+        Assert.Equal(500_000L, v1Cleared.EffectivePrice);
+        Assert.Equal(19, v1Cleared.StockQty);
+
+        // 5. Duplicate SKU across variants -> 409 Conflict
+        var dupSkuResp = await adminClient.PatchAsJsonAsync($"/api/admin/variants/{v1.Id}", new UpdateAdminVariantRequest
+        {
+            Sku = v2.Sku
+        });
+        Assert.Equal(HttpStatusCode.Conflict, dupSkuResp.StatusCode);
+
+        // 6. Duplicate VariantCode within same product -> 409 Conflict
+        var dupCodeResp = await adminClient.PatchAsJsonAsync($"/api/admin/variants/{v1.Id}", new UpdateAdminVariantRequest
+        {
+            VariantCode = v2.VariantCode
+        });
+        Assert.Equal(HttpStatusCode.Conflict, dupCodeResp.StatusCode);
+
+        // 7. Validation errors -> 400 BadRequest (blank SKU, negative price)
+        var blankSkuResp = await adminClient.PatchAsJsonAsync($"/api/admin/variants/{v1.Id}", new UpdateAdminVariantRequest
+        {
+            Sku = "   "
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, blankSkuResp.StatusCode);
+
+        var negPriceResp = await adminClient.PatchAsJsonAsync($"/api/admin/variants/{v1.Id}", new UpdateAdminVariantRequest
+        {
+            PriceOverride = -1000
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, negPriceResp.StatusCode);
+    }
+
     private static string LocateFrontendProductsImagesRoot()
     {
         var current = new DirectoryInfo(AppContext.BaseDirectory);
