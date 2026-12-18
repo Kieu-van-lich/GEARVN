@@ -21,6 +21,7 @@ export interface UserProfileDto {
   avatarUrl?: string | null;
   hasPassword: boolean;
   isGoogleLinked: boolean;
+  emailVerified?: boolean;
   createdAt: string;
   addresses: AddressDto[];
 }
@@ -28,7 +29,21 @@ export interface UserProfileDto {
 export interface AuthResponse {
   accessToken: string;
   expiresAtUtc: string;
+  refreshToken?: string | null;
+  refreshExpiresAtUtc?: string | null;
+  sessionId?: string | null;
   user: UserProfileDto;
+}
+
+export interface UserSessionDto {
+  id: string;
+  deviceName?: string | null;
+  browser?: string | null;
+  ipAddress?: string | null;
+  createdAt: string;
+  lastActiveAt: string;
+  expiresAt: string;
+  isCurrent: boolean;
 }
 
 export interface CategoryDto {
@@ -158,9 +173,14 @@ export interface CartItemDto {
   customComponents?: CustomBuildComponentSummaryDto[];
   previewImageUrl?: string | null;
   unitPrice: number;
+  previousUnitPrice?: number | null;
+  priceChanged?: boolean;
   quantity: number;
   lineTotal: number;
   availableStock: number;
+  isUnavailable?: boolean;
+  unavailableReason?: string | null;
+  stockAdjusted?: boolean;
 }
 
 export interface CartDto {
@@ -169,6 +189,8 @@ export interface CartDto {
   items: CartItemDto[];
   totalQuantity: number;
   subtotal: number;
+  hasUnavailableItems?: boolean;
+  warnings?: string[];
   updatedAt: string;
 }
 
@@ -180,6 +202,37 @@ export interface VoucherValidationDto {
   discountType?: string | null;
   minOrderValue?: number | null;
   maxDiscount?: number | null;
+}
+
+export interface AvailableVoucherDto {
+  code: string;
+  description?: string | null;
+  discountType: string;
+  discountValue: number;
+  minOrderValue: number;
+  maxDiscount?: number | null;
+  validTo: string;
+  isEligible: boolean;
+  isBest: boolean;
+  estimatedDiscount: number;
+  shortfallAmount: number;
+  ineligibleReason?: string | null;
+}
+
+export interface OrderQuoteDto {
+  subtotal: number;
+  discountAmount: number;
+  shippingFee: number;
+  grandTotal: number;
+  freeShippingThreshold: number;
+  remainingForFreeShipping: number;
+  isFreeShipping: boolean;
+  freeShippingProgressPercent: number;
+  applyFreeShippingAfterDiscount: boolean;
+  appliedVoucher?: VoucherValidationDto | null;
+  inventoryWarnings: string[];
+  hasBlockingIssues: boolean;
+  quoteTotalSnapshot: number;
 }
 
 export interface ShippingAddressDto {
@@ -228,6 +281,73 @@ export interface SepayWebhookResultDto {
   isSandbox?: boolean;
 }
 
+export interface OrderStatusHistoryDto {
+  fromStatus?: string | null;
+  toStatus: string;
+  changedAt: string;
+  note?: string | null;
+}
+
+export interface ReorderResultDto {
+  addedCount: number;
+  skippedItems: string[];
+  priceChangedItems: string[];
+  warnings: string[];
+  cart?: CartDto | null;
+}
+
+export interface WishlistItemDto {
+  id: string;
+  productId: string;
+  productSlug: string;
+  productName: string;
+  brand: string;
+  variantId?: string | null;
+  variantName?: string | null;
+  effectivePrice: number;
+  stockQty: number;
+  primaryImageUrl?: string | null;
+  isCustomizable3D: boolean;
+  createdAt: string;
+}
+
+export interface ReviewItemDto {
+  id: string;
+  productId: string;
+  productSlug: string;
+  productName: string;
+  authorName: string;
+  rating: number;
+  comment?: string | null;
+  isVerifiedPurchase: boolean;
+  status: string;
+  createdAt: string;
+}
+
+export interface ReviewSummaryDto {
+  averageRating: number;
+  totalCount: number;
+  histogram: Record<string, number>;
+  page: number;
+  pageSize: number;
+  items: ReviewItemDto[];
+}
+
+export interface ReturnWarrantyDto {
+  id: string;
+  orderId: string;
+  orderCode: string;
+  orderItemId: string;
+  productName: string;
+  requestType: "RETURN" | "WARRANTY" | string;
+  reason: string;
+  status: string;
+  resolutionNote?: string | null;
+  policySnapshotJson: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface OrderDto {
   id: string;
   orderCode: string;
@@ -246,7 +366,16 @@ export interface OrderDto {
   note?: string | null;
   createdAt: string;
   items: OrderItemDto[];
+  statusHistory?: OrderStatusHistoryDto[];
   sepayQr?: SepayQrInfoDto | null;
+  trackingToken?: string | null;
+  trackingTokenExpiresAtUtc?: string | null;
+}
+
+export interface TrackingTokenResponse {
+  orderCode: string;
+  trackingToken: string;
+  expiresAtUtc: string;
 }
 
 export interface CreateAddressRequest {
@@ -275,6 +404,7 @@ export interface CreateOrderRequest {
   voucherCode?: string | null;
   note?: string | null;
   sessionToken?: string | null;
+  expectedTotalAmount?: number | null;
   items?: CreateOrderItemRequest[] | null;
 }
 
@@ -570,6 +700,7 @@ export interface GearRecommendResponse {
   recommendationId?: string | null;
   modelVersion?: string | null;
   catalogVersion?: string | null;
+  isFallback?: boolean;
   resultStatus?: string | null;
   alternativeProducts?: RecommendedProductDto[];
   recommendedBuilds?: AiOptimizedBuildDto[];
@@ -587,6 +718,7 @@ export interface AiChatResponse {
   source: string;
   modelVersion?: string | null;
   catalogVersion?: string | null;
+  isFallback?: boolean;
   recommendationId?: string | null;
   intent: string;
   resultStatus?: string | null;
@@ -620,6 +752,7 @@ export interface AiSuggest3DBuildResponse {
   source: string;
   modelVersion?: string | null;
   catalogVersion?: string | null;
+  isFallback?: boolean;
   status: string;
   productSlug: string;
   productName?: string | null;
@@ -629,6 +762,7 @@ export interface AiSuggest3DBuildResponse {
   builds: AiOptimizedBuildDto[];
   upgradeBuild?: AiOptimizedBuildDto | null;
   minRequiredBudget?: number | null;
+  conflictingComponentCodes?: string[];
 }
 
 export interface AiRelatedProductItemDto {
@@ -655,6 +789,7 @@ export interface AiRelatedProductsResponse {
   source: string;
   modelVersion?: string | null;
   catalogVersion?: string | null;
+  isFallback?: boolean;
   baseProductSlug: string;
   sectionLabel: string;
   items: AiRelatedProductItemDto[];
@@ -708,6 +843,7 @@ export interface AiSetupBundleResponse {
   source: string;
   modelVersion?: string | null;
   catalogVersion?: string | null;
+  isFallback?: boolean;
   status: string;
   totalBudgetVnd: number;
   minRequiredBudget?: number | null;

@@ -31,6 +31,42 @@ CATEGORY_WEIGHTS: dict[str, dict[str, float]] = {
 }
 
 
+# Natural Vietnamese customer-facing mappings (never leak raw English enums/slugs in prose)
+_GENRE_VI_LABELS: dict[str, str] = {
+    "fps": "chơi game FPS",
+    "valorant": "Valorant / FPS",
+    "cs2": "CS2 / FPS",
+    "apex": "Apex / FPS",
+    "esports": "thi đấu Esports",
+    "moba": "chơi game MOBA",
+    "rpg": "game RPG",
+    "work": "làm việc & lập trình",
+    "office": "văn phòng",
+    "code": "lập trình",
+    "programming": "lập trình",
+    "study": "học online & họp",
+    "audio": "kiểm âm / thu âm",
+    "studio": "phòng thu / Studio",
+    "music": "nghe nhạc Hi-Fi",
+    "hifi": "nghe nhạc Hi-Fi",
+    "livestream": "livestream",
+    "creative": "sáng tạo nội dung",
+}
+
+_GRIP_VI_LABELS: dict[str, str] = {
+    "palm": "ôm trọn lòng bàn tay (Palm)",
+    "claw": "co ngón linh hoạt (Claw)",
+    "fingertip": "chạm đầu ngón (Fingertip)",
+}
+
+_SOUND_VI_LABELS: dict[str, str] = {
+    "thock": "âm trầm ấm (Thock)",
+    "clack": "âm đanh rõ (Clack)",
+    "creamy": "âm mượt tròn (Creamy)",
+    "silent": "gõ êm yên tĩnh (Silent)",
+}
+
+
 def _match_level(score: float) -> str:
     if score >= 0.76:
         return "Rất phù hợp"
@@ -440,6 +476,7 @@ def recommend_gear_hybrid(
             "source": LEGACY_SOURCE_ID,
             "modelVersion": MODEL_VERSION,
             "catalogVersion": catalog_version,
+            "isFallback": False,
             "resultStatus": "no_match",
             "summaryReason": (
                 "Hiện chưa có sản phẩm đang mở bán thuộc danh mục bạn chọn."
@@ -608,6 +645,7 @@ def recommend_gear_hybrid(
             "source": LEGACY_SOURCE_ID,
             "modelVersion": MODEL_VERSION,
             "catalogVersion": catalog_version,
+            "isFallback": False,
             "resultStatus": "budget_exceeded",
             "summaryReason": (
                 f"Chưa có mẫu {cat_label} nào trong mức {budget_vnd:,} ₫. "
@@ -701,8 +739,8 @@ def recommend_gear_hybrid(
                     )
                 )[:2]
 
-    # Natural Vietnamese summary (NO raw slugs, NO TF-IDF jargon)
-    cat_display = top_primary[0]["categoryName"] if (norm_cat and top_primary) else "thiết bị"
+    # Natural Vietnamese summary (NO raw slugs, NO raw enum leakage, NO TF-IDF jargon)
+    cat_display = top_primary[0]["categoryName"].lower() if (norm_cat and top_primary) else "thiết bị"
     if not has_query_signal and budget_vnd <= 0:
         summary_reason = (
             f"Gợi ý {len(top_primary)} mẫu {cat_display} nổi bật đang có sẵn để bạn tham khảo. "
@@ -711,17 +749,18 @@ def recommend_gear_hybrid(
     else:
         parts: list[str] = []
         if norm_cat and top_primary:
-            parts.append(top_primary[0]["categoryName"])
+            parts.append(f"danh mục {top_primary[0]['categoryName']}")
         if genres:
-            parts.append("nhu cầu " + ", ".join(genres))
+            vi_genres = list(dict.fromkeys(_GENRE_VI_LABELS.get(g.strip().lower(), g) for g in genres if g and g.strip()))
+            parts.append("nhu cầu " + ", ".join(vi_genres))
         if eff_grip:
-            parts.append(f"kiểu cầm {eff_grip}")
+            parts.append(f"kiểu cầm {_GRIP_VI_LABELS.get(eff_grip.strip().lower(), eff_grip)}")
         if eff_sound:
-            parts.append(f"chất âm {eff_sound}")
+            parts.append(f"chất âm {_SOUND_VI_LABELS.get(eff_sound.strip().lower(), eff_sound)}")
         if budget_vnd > 0:
-            parts.append(f"ngân sách tối đa {budget_vnd:,} ₫".replace(",", "."))
+            parts.append(f"ngân sách tối đa {budget_vnd:,}đ".replace(",", "."))
         summary_reason = (
-            f"Đã chọn {len(top_primary)} gợi ý phù hợp nhất theo {', '.join(parts)}."
+            f"Đã chọn {len(top_primary)} mẫu phù hợp nhất theo {', '.join(parts)}."
             if parts
             else f"Đã chọn {len(top_primary)} thiết bị phù hợp nhất dành cho bạn."
         )
@@ -731,6 +770,7 @@ def recommend_gear_hybrid(
         "source": LEGACY_SOURCE_ID,
         "modelVersion": MODEL_VERSION,
         "catalogVersion": catalog_version,
+        "isFallback": False,
         "resultStatus": "ok" if len(top_primary) >= 1 else "no_match",
         "summaryReason": summary_reason,
         "recommendedProducts": top_primary,

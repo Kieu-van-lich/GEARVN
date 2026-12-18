@@ -211,6 +211,7 @@ def run_multi_turn_chat(
     if intent == "change_preference" and re.search(r"\b(bat dau lai|xoa het|reset|tu van lai)\b", last_prefs.normalized_text):
         return {
             "intent": "change_preference",
+            "isFallback": False,
             "modelVersion": MODEL_VERSION,
             "catalogVersion": catalog_version,
             "reply": "Đã xóa toàn bộ tiêu chí trước đó. Bạn đang muốn tìm bàn phím, chuột, tai nghe, lót chuột, giá đỡ hay cả bộ setup?",
@@ -228,6 +229,7 @@ def run_multi_turn_chat(
     if intent == "book_showroom":
         return {
             "intent": "book_showroom",
+            "isFallback": False,
             "modelVersion": MODEL_VERSION,
             "catalogVersion": catalog_version,
             "reply": (
@@ -259,6 +261,7 @@ def run_multi_turn_chat(
             )
         return {
             "intent": "ask_compatibility",
+            "isFallback": False,
             "modelVersion": MODEL_VERSION,
             "catalogVersion": catalog_version,
             "reply": reply,
@@ -457,6 +460,7 @@ def run_multi_turn_chat(
 
     return {
         "intent": intent,
+        "isFallback": False,
         "modelVersion": MODEL_VERSION,
         "catalogVersion": catalog_version,
         "resultStatus": rec["resultStatus"],

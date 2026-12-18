@@ -20,27 +20,34 @@ public class DatabaseModelAndSeederTests
         var model = db.Model;
         var entityTypes = model.GetEntityTypes().ToList();
 
-        Assert.Equal(22, entityTypes.Count);
+        Assert.Equal(29, entityTypes.Count);
 
         var expectedClrTypes = new[]
         {
             typeof(User),
             typeof(Address),
+            typeof(UserSession),
+            typeof(AuthToken),
             typeof(Category),
             typeof(Product),
             typeof(ProductVariant),
             typeof(ProductImage),
             typeof(Review),
+            typeof(WishlistItem),
+            typeof(BackInStockSubscription),
             typeof(CustomComponentGroup),
             typeof(CustomComponent),
             typeof(SavedConfiguration),
             typeof(Cart),
             typeof(CartItem),
             typeof(Voucher),
+            typeof(VoucherUsage),
             typeof(Order),
             typeof(PaymentTransaction),
             typeof(OrderItem),
             typeof(OrderStatusHistory),
+            typeof(OrderIdempotencyRecord),
+            typeof(ReturnWarrantyRequest),
             typeof(Showroom),
             typeof(ExperienceStation),
             typeof(StationBlockedSlot),
@@ -71,6 +78,37 @@ public class DatabaseModelAndSeederTests
             .Single(i => i.Properties.Select(p => p.Name).SequenceEqual(["UserId"]));
         Assert.True(cartUserIndex.IsUnique);
         Assert.Equal("[UserId] IS NOT NULL", cartUserIndex.GetFilter());
+
+        var idemEntity = model.FindEntityType(typeof(OrderIdempotencyRecord))!;
+        var idemUniqueIndex = idemEntity.GetIndexes()
+            .Single(i => i.Properties.Select(p => p.Name).SequenceEqual(["ScopeKey", "IdempotencyKey"]));
+        Assert.True(idemUniqueIndex.IsUnique);
+
+        var sessionEntity = model.FindEntityType(typeof(UserSession))!;
+        var sessionRefreshIndex = sessionEntity.GetIndexes()
+            .Single(i => i.Properties.Select(p => p.Name).SequenceEqual(["RefreshTokenHash"]));
+        Assert.True(sessionRefreshIndex.IsUnique);
+
+        var authTokenEntity = model.FindEntityType(typeof(AuthToken))!;
+        var authTokenIndex = authTokenEntity.GetIndexes()
+            .Single(i => i.Properties.Select(p => p.Name).SequenceEqual(["TokenHash"]));
+        Assert.True(authTokenIndex.IsUnique);
+
+        var voucherUsageEntity = model.FindEntityType(typeof(VoucherUsage))!;
+        Assert.NotEmpty(voucherUsageEntity.GetIndexes());
+
+        var wishlistEntity = model.FindEntityType(typeof(WishlistItem))!;
+        var wishlistUnique = wishlistEntity.GetIndexes()
+            .Single(i => i.Properties.Select(p => p.Name).SequenceEqual(["UserId", "ProductId"]));
+        Assert.True(wishlistUnique.IsUnique);
+
+        var bisEntity = model.FindEntityType(typeof(BackInStockSubscription))!;
+        var bisUnique = bisEntity.GetIndexes()
+            .Single(i => i.Properties.Select(p => p.Name).SequenceEqual(["VariantId", "Email"]));
+        Assert.True(bisUnique.IsUnique);
+
+        var rwEntity = model.FindEntityType(typeof(ReturnWarrantyRequest))!;
+        Assert.NotEmpty(rwEntity.GetIndexes());
 
         // Verify Product computed columns and indexes
         var productEntity = model.FindEntityType(typeof(Product))!;

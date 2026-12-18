@@ -4,6 +4,7 @@ using Gearvn.Core.DTOs.Customizer;
 using Gearvn.Core.Entities;
 using Gearvn.Core.Interfaces;
 using Gearvn.Infrastructure.Data;
+using Gearvn.Infrastructure.Services.Commerce;
 using Microsoft.EntityFrameworkCore;
 
 namespace Gearvn.Infrastructure.Services.Customizer;
@@ -12,6 +13,7 @@ public class CustomizerService : ICustomizerService
 {
     private const string ActiveStatus = "ACTIVE";
     private const string ShareAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    private const int MaxShareCodeSaveAttempts = 5;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly AppDbContext _db;
 
@@ -119,9 +121,9 @@ public class CustomizerService : ICustomizerService
         var orderedCodes = pricing.BomItems.Select(b => b.ComponentCode).ToList();
         var byGroup = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var groupGroup in selectedPairs.GroupBy(p => p.Group))
+        foreach (var groupGroup in selectedPairs.GroupBy(p => p.Group.Id))
         {
-            var group = groupGroup.Key;
+            var group = groupGroup.First().Group;
             var codes = groupGroup.Select(x => x.Component.Code).ToList();
             byGroup[group.GroupKey] = string.Equals(group.SelectionType, "MULTI", StringComparison.OrdinalIgnoreCase)
                 ? codes
@@ -135,12 +137,10 @@ public class CustomizerService : ICustomizerService
             engravingText = trimmedEngraving
         }, JsonOptions);
 
-        var shareCode = await GenerateUniqueShareCodeAsync(product.Slug, ct);
         var now = DateTime.UtcNow;
-
         var entity = new SavedConfiguration
         {
-            ShareCode = shareCode,
+            ShareCode = await GenerateUniqueShareCodeAsync(product.Slug, ct),
             UserId = userId,
             ProductId = product.Id,
             SelectedComponentsJson = selectedComponentsJson,
@@ -151,7 +151,7 @@ public class CustomizerService : ICustomizerService
         };
 
         _db.SavedConfigurations.Add(entity);
-        await _db.SaveChangesAsync(ct);
+        await SaveWithShareCodeRetryAsync(entity, product.Slug, ct);
 
         return CommerceResult<SavedConfigurationDto>.Success(201, new SavedConfigurationDto
         {
@@ -178,15 +178,21 @@ public class CustomizerService : ICustomizerService
             return null;
         }
 
-        var normalizedCode = shareCode.Trim().ToLowerInvariant();
-        var config = await _db.SavedConfigurations
+        var normalizedUpper = shareCode.Trim().ToUpperInvariant();
+        var baseQuery = _db.SavedConfigurations
             .AsNoTracking()
             .Include(s => s.Product)
                 .ThenInclude(p => p.CustomComponentGroups)
-                    .ThenInclude(g => g.Components)
-            .FirstOrDefaultAsync(s => s.ShareCode.ToLower() == normalizedCode, ct);
+                    .ThenInclude(g => g.Components.Where(c => c.IsActive));
 
-        return config is null ? null : MapToSavedDto(config);
+        var config = _db.Database.IsRelational()
+            ? await baseQuery
+                .AsSplitQuery()
+                .FirstOrDefaultAsync(s => s.ShareCode == normalizedUpper, ct)
+            : await baseQuery
+                .FirstOrDefaultAsync(s => string.Equals(s.ShareCode, normalizedUpper, StringComparison.OrdinalIgnoreCase), ct);
+
+        return config is null ? null : MapToSavedDto(config, config.Product.CustomComponentGroups);
     }
 
     public async Task<List<SavedConfigurationDto>> GetMyConfigurationsAsync(Guid userId, CancellationToken ct = default)
@@ -194,13 +200,31 @@ public class CustomizerService : ICustomizerService
         var configs = await _db.SavedConfigurations
             .AsNoTracking()
             .Include(s => s.Product)
-                .ThenInclude(p => p.CustomComponentGroups)
-                    .ThenInclude(g => g.Components)
             .Where(s => s.UserId == userId)
             .OrderByDescending(s => s.CreatedAt)
             .ToListAsync(ct);
 
-        return configs.Select(MapToSavedDto).ToList();
+        if (configs.Count == 0)
+        {
+            return [];
+        }
+
+        var productIds = configs.Select(c => c.ProductId).Distinct().ToList();
+        var groupsByProduct = await _db.CustomComponentGroups
+            .AsNoTracking()
+            .Include(g => g.Components.Where(c => c.IsActive))
+            .Where(g => productIds.Contains(g.ProductId))
+            .ToListAsync(ct);
+
+        var catalogLookup = groupsByProduct
+            .GroupBy(g => g.ProductId)
+            .ToDictionary(g => g.Key, g => (ICollection<CustomComponentGroup>)g.ToList());
+
+        return configs
+            .Select(config => MapToSavedDto(
+                config,
+                catalogLookup.GetValueOrDefault(config.ProductId) ?? []))
+            .ToList();
     }
 
     private async Task<Product?> LoadCustomizableProductAsync(string productSlug, CancellationToken ct)
@@ -211,13 +235,22 @@ public class CustomizerService : ICustomizerService
         }
 
         var normalizedSlug = productSlug.Trim().ToLowerInvariant();
-        var product = await _db.Products
+        var baseQuery = _db.Products
             .AsNoTracking()
             .Include(p => p.CustomComponentGroups)
-                .ThenInclude(g => g.Components)
-            .FirstOrDefaultAsync(
-                p => p.Status == ActiveStatus && p.IsCustomizable3D && p.Slug.ToLower() == normalizedSlug,
-                ct);
+                .ThenInclude(g => g.Components.Where(c => c.IsActive));
+
+        var product = _db.Database.IsRelational()
+            ? await baseQuery
+                .AsSplitQuery()
+                .FirstOrDefaultAsync(
+                    p => p.Status == ActiveStatus && p.IsCustomizable3D && p.Slug == normalizedSlug,
+                    ct)
+            : await baseQuery
+                .FirstOrDefaultAsync(
+                    p => p.Status == ActiveStatus && p.IsCustomizable3D &&
+                         string.Equals(p.Slug, normalizedSlug, StringComparison.OrdinalIgnoreCase),
+                    ct);
 
         if (product is null || product.CustomComponentGroups.Count == 0)
         {
@@ -227,10 +260,12 @@ public class CustomizerService : ICustomizerService
         return product;
     }
 
-    private SavedConfigurationDto MapToSavedDto(SavedConfiguration config)
+    private static SavedConfigurationDto MapToSavedDto(
+        SavedConfiguration config,
+        ICollection<CustomComponentGroup> productGroups)
     {
         var codes = ExtractSavedCodes(config.SelectedComponentsJson);
-        var (pricing, _) = EvaluateConfiguration(config.Product, codes, config.EngravingText);
+        var (pricing, _) = EvaluateConfiguration(config.Product, productGroups, codes, config.EngravingText);
 
         return new SavedConfigurationDto
         {
@@ -251,7 +286,15 @@ public class CustomizerService : ICustomizerService
     }
 
     private static (CalculatePriceResponse Pricing, List<(CustomComponentGroup Group, CustomComponent Component)> SelectedPairs)
-        EvaluateConfiguration(Product product, IEnumerable<string>? requestedCodes, string? engravingText)
+        EvaluateConfiguration(Product product, IEnumerable<string>? requestedCodes, string? engravingText) =>
+        EvaluateConfiguration(product, product.CustomComponentGroups, requestedCodes, engravingText);
+
+    private static (CalculatePriceResponse Pricing, List<(CustomComponentGroup Group, CustomComponent Component)> SelectedPairs)
+        EvaluateConfiguration(
+            Product product,
+            ICollection<CustomComponentGroup> productGroups,
+            IEnumerable<string>? requestedCodes,
+            string? engravingText)
     {
         var distinctCodes = (requestedCodes ?? [])
             .Where(c => !string.IsNullOrWhiteSpace(c))
@@ -259,7 +302,7 @@ public class CustomizerService : ICustomizerService
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
 
-        var activeComponentsByCode = product.CustomComponentGroups
+        var activeComponentsByCode = productGroups
             .SelectMany(g => g.Components.Where(c => c.IsActive).Select(c => (Group: g, Component: c)))
             .ToDictionary(x => x.Component.Code, x => x, StringComparer.OrdinalIgnoreCase);
 
@@ -267,9 +310,17 @@ public class CustomizerService : ICustomizerService
         var warnings = new List<string>();
         var selectedPairs = new List<(CustomComponentGroup Group, CustomComponent Component)>();
 
-        if (!string.IsNullOrWhiteSpace(engravingText) && engravingText.Trim().Length > 100)
+        if (!string.IsNullOrWhiteSpace(engravingText))
         {
-            errors.Add("Nội dung khắc cá nhân hóa không được vượt quá 100 ký tự.");
+            var trimmedEngraving = engravingText.Trim();
+            if (trimmedEngraving.Length > 100)
+            {
+                errors.Add("Nội dung khắc cá nhân hóa không được vượt quá 100 ký tự.");
+            }
+            else if (trimmedEngraving.Any(char.IsControl))
+            {
+                errors.Add("Nội dung khắc cá nhân hóa không được chứa ký tự điều khiển.");
+            }
         }
 
         foreach (var code in distinctCodes)
@@ -288,7 +339,7 @@ public class CustomizerService : ICustomizerService
             .GroupBy(x => x.Group.Id)
             .ToDictionary(g => g.Key, g => g.ToList());
 
-        foreach (var group in product.CustomComponentGroups.OrderBy(g => g.SortOrder))
+        foreach (var group in productGroups.OrderBy(g => g.SortOrder))
         {
             var chosen = selectedByGroup.GetValueOrDefault(group.Id, []);
             if (group.IsRequired && chosen.Count == 0)
@@ -447,18 +498,60 @@ public class CustomizerService : ICustomizerService
             return "PreviewImageUrl không được vượt quá 500 ký tự.";
         }
 
-        var isValidScheme = trimmed.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-            || trimmed.StartsWith("/", StringComparison.Ordinal);
-
-        if (!isValidScheme)
+        if (trimmed.Any(char.IsControl))
         {
             normalizedUrl = null;
-            return "PreviewImageUrl phải là đường dẫn http://, https:// hoặc đường dẫn tương đối bắt đầu bằng '/'.";
+            return "PreviewImageUrl không được chứa ký tự điều khiển.";
         }
 
-        normalizedUrl = trimmed;
-        return null;
+        if (trimmed.StartsWith("/", StringComparison.Ordinal))
+        {
+            if (trimmed.StartsWith("//", StringComparison.Ordinal))
+            {
+                normalizedUrl = null;
+                return "PreviewImageUrl tương đối không được bắt đầu bằng '//'.";
+            }
+
+            normalizedUrl = trimmed;
+            return null;
+        }
+
+        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri) &&
+            (uri.Scheme.Equals(Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase) ||
+             uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) &&
+            !string.IsNullOrWhiteSpace(uri.Host))
+        {
+            normalizedUrl = trimmed;
+            return null;
+        }
+
+        normalizedUrl = null;
+        return "PreviewImageUrl phải là đường dẫn http://, https:// hợp lệ hoặc đường dẫn tương đối bắt đầu bằng '/'.";
+    }
+
+    private async Task SaveWithShareCodeRetryAsync(SavedConfiguration entity, string productSlug, CancellationToken ct)
+    {
+        for (var attempt = 1; attempt <= MaxShareCodeSaveAttempts; attempt++)
+        {
+            try
+            {
+                await _db.SaveChangesAsync(ct);
+                return;
+            }
+            catch (DbUpdateException) when (attempt < MaxShareCodeSaveAttempts)
+            {
+                var isCollision = await _db.SavedConfigurations
+                    .AsNoTracking()
+                    .AnyAsync(s => s.ShareCode == entity.ShareCode, ct);
+
+                if (!isCollision)
+                {
+                    throw;
+                }
+
+                entity.ShareCode = await GenerateUniqueShareCodeAsync(productSlug, ct);
+            }
+        }
     }
 
     private async Task<string> GenerateUniqueShareCodeAsync(string productSlug, CancellationToken ct)
@@ -493,32 +586,6 @@ public class CustomizerService : ICustomizerService
         return $"{prefix}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
     }
 
-    private static List<string> ExtractSavedCodes(string json)
-    {
-        if (string.IsNullOrWhiteSpace(json))
-        {
-            return [];
-        }
-
-        try
-        {
-            using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.ValueKind == JsonValueKind.Object &&
-                doc.RootElement.TryGetProperty("componentCodes", out var codesArray) &&
-                codesArray.ValueKind == JsonValueKind.Array)
-            {
-                return codesArray.EnumerateArray()
-                    .Select(e => e.GetString()?.Trim())
-                    .Where(s => !string.IsNullOrWhiteSpace(s))
-                    .Cast<string>()
-                    .ToList();
-            }
-        }
-        catch (JsonException)
-        {
-            // Fall through to generic extractor
-        }
-
-        return Services.Commerce.CartService.ExtractComponentCodes(json);
-    }
+    private static List<string> ExtractSavedCodes(string json) =>
+        CustomBuildSnapshotResolver.ExtractComponentCodes(json);
 }

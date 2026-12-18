@@ -165,7 +165,7 @@ def _beam_search_build(
     preferred_color: str | None,
     current_codes_low: set[str],
     enforce_budget: bool,
-    beam_width: int = 48,
+    beam_width: int = 128,
 ) -> tuple[list[tuple[CustomGroupRecord, CustomOptionRecord]], float, int] | None:
     """
     Beam search with exact lower-bound price pruning across required component groups.
@@ -371,6 +371,7 @@ def optimize_3d_builds(
     if product is None or not product.is_active:
         return {
             "status": "unsupported",
+            "isFallback": False,
             "productSlug": requested_slug,
             "compatible": False,
             "summaryReason": f"Không tìm thấy sản phẩm '{requested_slug}' đang mở bán trong hệ thống.",
@@ -378,11 +379,13 @@ def optimize_3d_builds(
             "builds": [],
             "upgradeBuild": None,
             "minRequiredBudget": None,
+            "conflictingComponentCodes": [],
         }
 
     if not product.has_active_customizer:
         return {
             "status": "unsupported",
+            "isFallback": False,
             "productSlug": product.slug,
             "productName": product.name,
             "compatible": False,
@@ -391,6 +394,7 @@ def optimize_3d_builds(
             "builds": [],
             "upgradeBuild": None,
             "minRequiredBudget": None,
+            "conflictingComponentCodes": [],
         }
 
     mode = (optimization_mode or "balanced").strip().lower()
@@ -423,28 +427,42 @@ def optimize_3d_builds(
             continue
         grp, opt = pair
         if grp.group_key in locked_by_group and locked_by_group[grp.group_key].code.lower() != low:
+            prev_opt = locked_by_group[grp.group_key]
             return {
-                "status": "incompatible_locked",
+                "status": "incompatible_locks",
+                "isFallback": False,
                 "productSlug": product.slug,
                 "productName": product.name,
                 "compatible": False,
-                "summaryReason": f"Bạn đang khóa nhiều linh kiện trong cùng nhóm '{grp.label}'. Vui lòng giữ tối đa 1 linh kiện mỗi nhóm.",
+                "summaryReason": (
+                    f"Bạn đang khóa 2 linh kiện trong cùng nhóm '{grp.label}': "
+                    f"'{prev_opt.name}' và '{opt.name}'. Vui lòng mở khóa một trong hai."
+                ),
                 "recommendedBuild": None,
                 "builds": [],
                 "upgradeBuild": None,
                 "minRequiredBudget": product.min_required_custom_build_price(),
+                "conflictingComponentCodes": [prev_opt.code, opt.code],
             }
         if not _is_compatible(opt.code, locked_low, incompat_map):
+            conflicts_with = sorted(incompat_map.get(low, set()) & locked_low)
+            conflict_names = [code_to_pair[c][1].name for c in conflicts_with if c in code_to_pair]
             return {
-                "status": "incompatible_locked",
+                "status": "incompatible_locks",
+                "isFallback": False,
                 "productSlug": product.slug,
                 "productName": product.name,
                 "compatible": False,
-                "summaryReason": f"Linh kiện bạn đã khóa '{opt.name}' xung đột với một linh kiện khóa khác. Vui lòng mở khóa một trong hai.",
+                "summaryReason": (
+                    f"Linh kiện bạn đã khóa '{opt.name}' xung đột với "
+                    f"{', '.join(conflict_names) if conflict_names else 'linh kiện khóa khác'}. "
+                    "Vui lòng mở khóa một trong các linh kiện này."
+                ),
                 "recommendedBuild": None,
                 "builds": [],
                 "upgradeBuild": None,
                 "minRequiredBudget": product.min_required_custom_build_price(),
+                "conflictingComponentCodes": [*conflicts_with, opt.code],
             }
         locked_by_group[grp.group_key] = opt
         locked_low.add(low)
@@ -477,9 +495,14 @@ def optimize_3d_builds(
         if valid_cur > 0:
             current_total = cur_sum
 
+    is_keyboard_product = (
+        product.category_slug == "ban-phim-co"
+        or "KEYBOARD" in (product.model_3d_type or "").upper()
+    )
     genres_low = {g.strip().lower() for g in (game_genres or []) if g and g.strip()}
-    grip_low = grip_style.strip().lower() if grip_style and grip_style.strip() else None
-    sound_low = sound_preference.strip().lower() if sound_preference and sound_preference.strip() else None
+    grip_low = grip_style.strip().lower() if (grip_style and grip_style.strip() and not is_keyboard_product) else None
+    # Never apply keyboard switch sound preference to headphones or mice (BUG 11 fix!)
+    sound_low = sound_preference.strip().lower() if (sound_preference and sound_preference.strip() and is_keyboard_product) else None
 
     # First find absolute minimum valid build (respecting locked components & compatibility)
     min_valid_res = _beam_search_build(
@@ -511,6 +534,7 @@ def optimize_3d_builds(
         )
         return {
             "status": "budget_exceeded",
+            "isFallback": False,
             "productSlug": product.slug,
             "productName": product.name,
             "compatible": True,
@@ -523,6 +547,7 @@ def optimize_3d_builds(
             "builds": [],
             "upgradeBuild": _candidate_to_dict(upgrade_cand),
             "minRequiredBudget": min_price,
+            "conflictingComponentCodes": [],
         }
 
     # Build up to 3 distinct valid options:
@@ -601,6 +626,7 @@ def optimize_3d_builds(
 
     return {
         "status": "ok" if primary else "no_valid_build",
+        "isFallback": False,
         "productSlug": product.slug,
         "productName": product.name,
         "compatible": True,
@@ -609,6 +635,7 @@ def optimize_3d_builds(
         "builds": [_candidate_to_dict(b) for b in builds],
         "upgradeBuild": _candidate_to_dict(upgrade_outside_budget) if upgrade_outside_budget else None,
         "minRequiredBudget": min_price,
+        "conflictingComponentCodes": [],
     }
 
 

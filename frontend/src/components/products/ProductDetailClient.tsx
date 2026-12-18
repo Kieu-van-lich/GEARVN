@@ -9,6 +9,7 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Heart,
   Info,
   Loader2,
   MapPin,
@@ -35,8 +36,10 @@ import {
   resolveProductDetailMedia,
   resolveVariantFromParam,
 } from "@/lib/variant-media";
-import type { PagedResult, ProductDetailDto, ProductSummaryDto } from "@/lib/types";
+import type { PagedResult, ProductDetailDto, ProductSummaryDto, ReviewSummaryDto } from "@/lib/types";
+import { useAuthStore } from "@/stores/auth-store";
 import { useCartStore } from "@/stores/cart-store";
+import { useWishlistStore } from "@/stores/wishlist-store";
 import { ColorSwatches } from "@/components/ui/ColorSwatches";
 import { PriceDisplay } from "@/components/ui/PriceDisplay";
 import { ErrorBanner } from "@/components/ui/SurfaceStates";
@@ -61,8 +64,20 @@ export function ProductDetailClient({ slug }: { slug: string }) {
   const addItem = useCartStore((s) => s.addItem);
   const isCartLoading = useCartStore((s) => s.isLoading);
   const cartError = useCartStore((s) => s.error);
+  const user = useAuthStore((s) => s.user);
+  const openAuthModal = useAuthStore((s) => s.openAuthModal);
+  const toggleWishlist = useWishlistStore((s) => s.toggleWishlist);
+  const wishlistItems = useWishlistStore((s) => s.items);
+  const wishlistGuestSlugs = useWishlistStore((s) => s.guestSlugs);
 
   const [product, setProduct] = useState<ProductDetailDto | null>(null);
+  const isWishlisted = useMemo(() => {
+    if (!product) return false;
+    const norm = product.slug.trim().toLowerCase();
+    return user
+      ? wishlistItems.some((i) => i.productSlug.toLowerCase() === norm)
+      : wishlistGuestSlugs.includes(norm);
+  }, [product, user, wishlistItems, wishlistGuestSlugs]);
   const [relatedProducts, setRelatedProducts] = useState<ProductSummaryDto[]>([]);
   const [selectedVariantId, setSelectedVariantId] = useState<string>("");
   const [selectedImageUrl, setSelectedImageUrl] = useState<string>("");
@@ -73,6 +88,14 @@ export function ProductDetailClient({ slug }: { slug: string }) {
   const [isAddingLocal, setIsAddingLocal] = useState(false);
   const [isLightboxOpen, setIsLightboxOpen] = useState(false);
   const [imgFailed, setImgFailed] = useState(false);
+  const [bisEmail, setBisEmail] = useState("");
+  const [bisMsg, setBisMsg] = useState<string | null>(null);
+  const [bisErr, setBisErr] = useState<string | null>(null);
+  const [reviewSummary, setReviewSummary] = useState<ReviewSummaryDto | null>(null);
+  const [revRating, setRevRating] = useState(5);
+  const [revComment, setRevComment] = useState("");
+  const [revMsg, setRevMsg] = useState<string | null>(null);
+  const [revErr, setRevErr] = useState<string | null>(null);
 
   const touchStartXRef = useRef<number | null>(null);
   const lightboxRef = useRef<HTMLDivElement>(null);
@@ -121,6 +144,13 @@ export function ProductDetailClient({ slug }: { slug: string }) {
             (rel.items ?? []).filter((item) => item.slug !== data.slug).slice(0, 4),
           );
         })
+        .catch(() => {});
+
+      void apiFetch<ReviewSummaryDto>(
+        `/api/products/${encodeURIComponent(data.slug)}/reviews?page=1&pageSize=10`,
+        { skipAuth: true, trackColdStart: false },
+      )
+        .then((rs) => setReviewSummary(rs))
         .catch(() => {});
     } catch (err) {
       if (err instanceof ApiError && err.status === 404) {
@@ -627,6 +657,14 @@ export function ProductDetailClient({ slug }: { slug: string }) {
 
             {/* 6. Stock, Quantity & 7. Primary Add to Cart */}
             <div className="space-y-3">
+              {selectedVariant && !isOutOfStock && selectedVariant.stockQty <= 5 && (
+                <p
+                  data-testid="low-stock-warning"
+                  className="rounded-xl border border-[#D97706]/30 bg-[#FFFBEB] px-3.5 py-2 text-xs font-semibold text-[#92400E]"
+                >
+                  Sắp hết hàng: chỉ còn {selectedVariant.stockQty} sản phẩm trong kho.
+                </p>
+              )}
               {cartError && <ErrorBanner message={cartError} surface="light" />}
 
               <div className="flex flex-wrap items-center gap-3">
@@ -687,7 +725,68 @@ export function ProductDetailClient({ slug }: { slug: string }) {
                     </>
                   )}
                 </button>
+
+                <button
+                  type="button"
+                  data-testid="detail-wishlist-toggle"
+                  onClick={() => void toggleWishlist(product.id, product.slug, selectedVariant?.id)}
+                  aria-label={isWishlisted ? "Bỏ yêu thích" : "Thêm vào yêu thích"}
+                  className={`inline-flex h-[52px] w-[52px] shrink-0 items-center justify-center rounded-xl border transition-colors ${
+                    isWishlisted
+                      ? "border-[#C7381E] bg-[#FFF1EE] text-[#C7381E]"
+                      : "border-[#171719]/20 bg-white text-[#595962] hover:border-[#C7381E] hover:text-[#C7381E]"
+                  }`}
+                >
+                  <Heart className={`h-5 w-5 ${isWishlisted ? "fill-[#C7381E]" : ""}`} />
+                </button>
               </div>
+
+              {selectedVariant && isOutOfStock && (
+                <form
+                  data-testid="back-in-stock-form"
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setBisMsg(null);
+                    setBisErr(null);
+                    try {
+                      const res = await apiFetch<{ message: string }>(
+                        `/api/products/variants/${selectedVariant.id}/back-in-stock`,
+                        {
+                          method: "POST",
+                          body: JSON.stringify({ email: bisEmail.trim() || user?.email || "" }),
+                        },
+                      );
+                      setBisMsg(res.message || "Đã đăng ký nhận thông báo khi có hàng.");
+                      setBisEmail("");
+                    } catch (err) {
+                      setBisErr(err instanceof Error ? err.message : "Đăng ký thất bại.");
+                    }
+                  }}
+                  className="rounded-xl border border-[#171719]/15 bg-[#F6F5F2] p-3.5 text-xs"
+                >
+                  <p className="mb-2 font-semibold text-[#171719]">
+                    Báo tôi khi {selectedVariant.name} có hàng trở lại
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    <input
+                      type="email"
+                      required
+                      value={bisEmail}
+                      onChange={(e) => setBisEmail(e.target.value)}
+                      placeholder={user?.email || "Nhập email của bạn..."}
+                      className="min-h-[40px] flex-1 rounded-lg border border-[#171719]/20 bg-white px-3 text-xs text-[#171719] focus:border-[#C7381E] focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      className="min-h-[40px] rounded-lg bg-[#171719] px-4 text-xs font-semibold text-white hover:bg-[#C7381E]"
+                    >
+                      Đăng ký
+                    </button>
+                  </div>
+                  {bisMsg && <p className="mt-2 font-medium text-[#166534]">{bisMsg}</p>}
+                  {bisErr && <p className="mt-2 font-medium text-[#B91C1C]">{bisErr}</p>}
+                </form>
+              )}
 
               {/* 8 & 9. Secondary CTAs: Customize 3D & Showroom Booking */}
               <div className="grid gap-2.5 sm:grid-cols-2">
@@ -778,13 +877,105 @@ export function ProductDetailClient({ slug }: { slug: string }) {
           <div className="space-y-4 lg:col-span-5">
             <div className="flex items-center justify-between gap-3">
               <h2 className="font-heading text-2xl font-bold text-[#171719]">
-                Đánh giá ({product.reviewCount})
+                Đánh giá ({reviewSummary?.totalCount ?? product.reviewCount})
               </h2>
-              {product.reviewCount > 0 && (
+              {(reviewSummary?.totalCount ?? product.reviewCount) > 0 && (
                 <div className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#171719]">
                   <Star className="h-4 w-4 fill-[#C7381E] text-[#C7381E]" />
-                  <span>{product.averageRating.toFixed(1)} / 5</span>
+                  <span>{(reviewSummary?.averageRating ?? product.averageRating).toFixed(1)} / 5</span>
                 </div>
+              )}
+            </div>
+
+            {reviewSummary && reviewSummary.totalCount > 0 && (
+              <div className="mb-4 space-y-1.5 rounded-2xl border border-[#171719]/10 bg-white p-4 text-xs">
+                {[5, 4, 3, 2, 1].map((star) => {
+                  const cnt = reviewSummary.histogram?.[String(star)] ?? 0;
+                  const pct = reviewSummary.totalCount > 0 ? Math.round((cnt / reviewSummary.totalCount) * 100) : 0;
+                  return (
+                    <div key={star} className="flex items-center gap-2">
+                      <span className="w-8 font-mono-tech font-semibold">{star}★</span>
+                      <div className="h-2 flex-1 overflow-hidden rounded-full bg-[#ECEAE4]">
+                        <div className="h-full rounded-full bg-[#C7381E]" style={{ width: `${pct}%` }} />
+                      </div>
+                      <span className="w-8 text-right font-mono-tech text-[#595962]">{cnt}</span>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <div className="mb-4 rounded-2xl border border-[#171719]/10 bg-white p-5 text-sm">
+              {user ? (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setRevMsg(null);
+                    setRevErr(null);
+                    try {
+                      await apiFetch(`/api/products/${encodeURIComponent(product.slug)}/reviews`, {
+                        method: "POST",
+                        body: JSON.stringify({ rating: revRating, comment: revComment.trim() }),
+                      });
+                      setRevMsg("Cảm ơn bạn đã gửi đánh giá xác nhận mua hàng.");
+                      setRevComment("");
+                      const fresh = await apiFetch<ReviewSummaryDto>(
+                        `/api/products/${encodeURIComponent(product.slug)}/reviews?page=1&pageSize=10`,
+                        { skipAuth: true, trackColdStart: false },
+                      );
+                      setReviewSummary(fresh);
+                    } catch (err) {
+                      setRevErr(err instanceof Error ? err.message : "Không thể gửi đánh giá.");
+                    }
+                  }}
+                  className="space-y-3"
+                >
+                  <p className="font-heading text-sm font-bold text-[#171719]">
+                    Gửi đánh giá của bạn (dành cho khách đã mua)
+                  </p>
+                  <div className="flex items-center gap-1.5">
+                    {[1, 2, 3, 4, 5].map((s) => (
+                      <button
+                        key={s}
+                        type="button"
+                        onClick={() => setRevRating(s)}
+                        className={`rounded-lg border px-2.5 py-1 text-xs font-semibold ${
+                          revRating >= s
+                            ? "border-[#C7381E] bg-[#FFF1EE] text-[#C7381E]"
+                            : "border-[#171719]/15 text-[#595962]"
+                        }`}
+                      >
+                        {s}★
+                      </button>
+                    ))}
+                  </div>
+                  <textarea
+                    value={revComment}
+                    onChange={(e) => setRevComment(e.target.value)}
+                    rows={2}
+                    placeholder="Chia sẻ trải nghiệm thực tế của bạn..."
+                    className="w-full rounded-xl border border-[#171719]/20 px-3 py-2 text-xs text-[#171719] focus:border-[#C7381E] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    className="rounded-xl bg-[#171719] px-4 py-2 text-xs font-semibold text-white hover:bg-[#C7381E]"
+                  >
+                    Gửi đánh giá
+                  </button>
+                  {revMsg && <p className="text-xs font-medium text-[#166534]">{revMsg}</p>}
+                  {revErr && <p className="text-xs font-medium text-[#B91C1C]">{revErr}</p>}
+                </form>
+              ) : (
+                <p className="text-xs text-[#595962]">
+                  <button
+                    type="button"
+                    onClick={() => openAuthModal("login")}
+                    className="font-semibold text-[#C7381E] underline"
+                  >
+                    Đăng nhập
+                  </button>{" "}
+                  để gửi đánh giá sau khi đã mua sản phẩm.
+                </p>
               )}
             </div>
 

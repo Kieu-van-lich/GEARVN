@@ -11,4 +11,7 @@ public class LoginRequest
 
     [Required(ErrorMessage = "Mật khẩu không được để trống.")]
     public string Password { get; set; } = string.Empty;
+
+    public string? TotpCode { get; set; }
+    public string? RecoveryCode { get; set; }
 }

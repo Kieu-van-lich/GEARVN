@@ -5,10 +5,18 @@ import Link from "next/link";
 import {
   ArrowRight,
   CalendarClock,
+  CheckCircle2,
+  Heart,
   Loader2,
+  LogOut,
+  MailCheck,
   MapPin,
+  MonitorSmartphone,
+  Pencil,
   Package,
   Plus,
+  RotateCcw,
+  ShieldCheck,
   ShoppingBag,
   Sliders,
   Star,
@@ -16,7 +24,9 @@ import {
   User as UserIcon,
 } from "lucide-react";
 import { CustomBuildDetailsDisclosure } from "@/components/shared/CustomBuildDetailsDisclosure";
-import { apiFetch } from "@/lib/api-client";
+import { VietnamAddressPicker } from "@/components/shared/VietnamAddressPicker";
+import { validateShippingAddressFields } from "@/lib/vn-addresses";
+import { apiFetch, getStoredRefreshToken } from "@/lib/api-client";
 import { formatBookingDateTimeVi, formatVnd } from "@/lib/format";
 import {
   getBookingStatusInfo,
@@ -28,13 +38,16 @@ import type {
   BookingDto,
   CreateAddressRequest,
   OrderDto,
+  ReturnWarrantyDto,
   SavedConfigurationDto,
+  UserSessionDto,
 } from "@/lib/types";
 import { useAuthStore } from "@/stores/auth-store";
 import { useCartStore } from "@/stores/cart-store";
+import { useWishlistStore } from "@/stores/wishlist-store";
 import { StatusBadge } from "@/components/ui/SurfaceStates";
 
-type AccountTab = "addresses" | "orders" | "builds" | "bookings";
+type AccountTab = "addresses" | "orders" | "wishlist" | "returns" | "builds" | "bookings" | "sessions";
 
 const EMPTY_ADDR: CreateAddressRequest = {
   receiverName: "",
@@ -51,16 +64,30 @@ export function AccountClient() {
   const isInitialized = useAuthStore((s) => s.isInitialized);
   const openAuthModal = useAuthStore((s) => s.openAuthModal);
   const hydrateAuth = useAuthStore((s) => s.hydrateAuth);
+  const logout = useAuthStore((s) => s.logout);
   const addCartItem = useCartStore((s) => s.addItem);
+  const wishlistItems = useWishlistStore((s) => s.items);
+  const initWishlist = useWishlistStore((s) => s.initWishlist);
+  const removeWishlistItem = useWishlistStore((s) => s.removeWishlistItem);
 
   const [activeTab, setActiveTab] = useState<AccountTab>("addresses");
   const [orders, setOrders] = useState<OrderDto[]>([]);
   const [builds, setBuilds] = useState<SavedConfigurationDto[]>([]);
   const [bookings, setBookings] = useState<BookingDto[]>([]);
+  const [returnsList, setReturnsList] = useState<ReturnWarrantyDto[]>([]);
+  const [sessions, setSessions] = useState<UserSessionDto[]>([]);
   const [isLoadingTab, setIsLoadingTab] = useState(false);
+  const [verifyMsg, setVerifyMsg] = useState<string | null>(null);
+  const [verifyErr, setVerifyErr] = useState<string | null>(null);
+  const [verifyTokenInput, setVerifyTokenInput] = useState("");
+  const [verifyBusy, setVerifyBusy] = useState(false);
+  const [sessionActionMsg, setSessionActionMsg] = useState<string | null>(null);
 
   const [showAddrForm, setShowAddrForm] = useState(false);
+  const [editingAddressId, setEditingAddressId] = useState<string | null>(null);
   const [addrForm, setAddrForm] = useState<CreateAddressRequest>(EMPTY_ADDR);
+  const [addrFieldErrors, setAddrFieldErrors] = useState<Partial<Record<keyof CreateAddressRequest, string>>>({});
+  const [addrFormError, setAddrFormError] = useState<string | null>(null);
   const [addrSubmitting, setAddrSubmitting] = useState(false);
 
   const loadTabData = useCallback(
@@ -84,6 +111,20 @@ export function AccountClient() {
             trackColdStart: false,
           });
           setBookings(data);
+        } else if (tab === "wishlist") {
+          await initWishlist();
+        } else if (tab === "returns") {
+          const data = await apiFetch<ReturnWarrantyDto[]>("/api/orders/returns/my", {
+            trackColdStart: false,
+          });
+          setReturnsList(Array.isArray(data) ? data : []);
+        } else if (tab === "sessions") {
+          const refresh = getStoredRefreshToken();
+          const data = await apiFetch<UserSessionDto[]>("/api/auth/sessions", {
+            trackColdStart: false,
+            headers: refresh ? { "X-Refresh-Token": refresh } : {},
+          });
+          setSessions(Array.isArray(data) ? data : []);
         }
       } catch {
         // Keep current state cleanly if backend unreachable
@@ -91,7 +132,7 @@ export function AccountClient() {
         setIsLoadingTab(false);
       }
     },
-    [user],
+    [user, initWishlist],
   );
 
   useEffect(() => {
@@ -100,17 +141,37 @@ export function AccountClient() {
     }
   }, [user, activeTab, loadTabData]);
 
-  const handleCreateAddress = async (e: FormEvent) => {
+  const handleSaveAddress = async (e: FormEvent) => {
     e.preventDefault();
+    setAddrFormError(null);
+    const errors = validateShippingAddressFields(addrForm, {
+      allowTwoTierWithoutDistrict: !addrForm.district.trim(),
+    });
+    setAddrFieldErrors(errors);
+    if (Object.keys(errors).length > 0) {
+      setAddrFormError("Vui lòng kiểm tra các trường địa chỉ được đánh dấu đỏ.");
+      return;
+    }
+
     setAddrSubmitting(true);
     try {
-      await apiFetch("/api/auth/addresses", {
-        method: "POST",
+      const endpoint = editingAddressId
+        ? `/api/auth/addresses/${editingAddressId}`
+        : "/api/auth/addresses";
+      const method = editingAddressId ? "PUT" : "POST";
+      await apiFetch(endpoint, {
+        method,
         body: JSON.stringify(addrForm),
       });
       setAddrForm(EMPTY_ADDR);
+      setEditingAddressId(null);
+      setAddrFieldErrors({});
       setShowAddrForm(false);
       await hydrateAuth();
+    } catch (err) {
+      setAddrFormError(
+        err instanceof Error ? err.message : "Không thể lưu địa chỉ lúc này.",
+      );
     } finally {
       setAddrSubmitting(false);
     }
@@ -137,6 +198,56 @@ export function AccountClient() {
   const handleDeleteAddress = async (addrId: string) => {
     await apiFetch(`/api/auth/addresses/${addrId}`, { method: "DELETE" });
     await hydrateAuth();
+  };
+
+  const handleResendVerification = async () => {
+    setVerifyBusy(true);
+    setVerifyMsg(null);
+    setVerifyErr(null);
+    try {
+      const res = await apiFetch<{ message: string }>("/api/auth/resend-verification", {
+        method: "POST",
+      });
+      setVerifyMsg(res.message || "Đã gửi lại email xác thực.");
+    } catch (err) {
+      setVerifyErr(err instanceof Error ? err.message : "Không thể gửi email xác thực.");
+    } finally {
+      setVerifyBusy(false);
+    }
+  };
+
+  const handleConfirmVerifyEmail = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!verifyTokenInput.trim()) return;
+    setVerifyBusy(true);
+    setVerifyMsg(null);
+    setVerifyErr(null);
+    try {
+      const res = await apiFetch<{ message: string }>("/api/auth/verify-email", {
+        method: "POST",
+        skipAuth: true,
+        body: JSON.stringify({ token: verifyTokenInput.trim() }),
+      });
+      setVerifyMsg(res.message || "Email đã được xác thực.");
+      setVerifyTokenInput("");
+      await hydrateAuth();
+    } catch (err) {
+      setVerifyErr(err instanceof Error ? err.message : "Mã xác thực không hợp lệ.");
+    } finally {
+      setVerifyBusy(false);
+    }
+  };
+
+  const handleRevokeSession = async (sessionId: string) => {
+    setSessionActionMsg(null);
+    await apiFetch(`/api/auth/sessions/${sessionId}`, { method: "DELETE" });
+    setSessions((prev) => prev.filter((s) => s.id !== sessionId));
+    setSessionActionMsg("Đã thu hồi phiên đăng nhập.");
+  };
+
+  const handleLogoutAllSessions = async () => {
+    await apiFetch("/api/auth/logout-all", { method: "POST" });
+    await logout();
   };
 
   if (!isInitialized) {
@@ -175,8 +286,11 @@ export function AccountClient() {
   const tabs: { id: AccountTab; label: string; icon: typeof MapPin }[] = [
     { id: "addresses", label: "Hồ sơ & Địa chỉ", icon: MapPin },
     { id: "orders", label: "Đơn hàng của tôi", icon: Package },
+    { id: "wishlist", label: "Yêu thích", icon: Heart },
+    { id: "returns", label: "Đổi trả / Bảo hành", icon: RotateCcw },
     { id: "builds", label: "Cấu hình 3D đã lưu", icon: Sliders },
     { id: "bookings", label: "Lịch hẹn Showroom", icon: CalendarClock },
+    { id: "sessions", label: "Phiên đăng nhập", icon: MonitorSmartphone },
   ];
 
   return (
@@ -194,6 +308,22 @@ export function AccountClient() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            {user.emailVerified === false ? (
+              <span
+                data-testid="email-unverified-badge"
+                className="rounded-lg border border-[#D97706]/30 bg-[#FFFBEB] px-3 py-1.5 text-xs font-semibold text-[#92400E]"
+              >
+                Chưa xác thực email
+              </span>
+            ) : (
+              <span
+                data-testid="email-verified-badge"
+                className="inline-flex items-center gap-1 rounded-lg border border-[#15803D]/25 bg-[#F0FDF4] px-3 py-1.5 text-xs font-semibold text-[#166534]"
+              >
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Email đã xác thực
+              </span>
+            )}
             {user.isGoogleLinked && (
               <span className="rounded-lg border border-[#171719]/15 bg-[#F6F5F2] px-3 py-1.5 text-xs font-semibold text-[#171719]">
                 Đã liên kết Google
@@ -217,6 +347,49 @@ export function AccountClient() {
             </Link>
           </div>
         </div>
+
+        {/* Email Verification Callout when unverified */}
+        {user.emailVerified === false && (
+          <div className="mb-6 rounded-2xl border border-[#D97706]/30 bg-[#FFFBEB] p-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <MailCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#B45309]" />
+                <div>
+                  <p className="text-sm font-bold text-[#92400E]">Xác thực địa chỉ email</p>
+                  <p className="mt-0.5 text-xs text-[#92400E]/90">
+                    Bấm gửi lại mã xác thực hoặc dán mã đã nhận vào ô bên dưới.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={verifyBusy}
+                onClick={() => void handleResendVerification()}
+                className="min-h-[38px] rounded-xl bg-[#B45309] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#92400E] disabled:opacity-60"
+              >
+                Gửi lại email xác thực
+              </button>
+            </div>
+            <form onSubmit={handleConfirmVerifyEmail} className="mt-3 flex flex-wrap gap-2">
+              <input
+                type="text"
+                value={verifyTokenInput}
+                onChange={(e) => setVerifyTokenInput(e.target.value)}
+                placeholder="Dán mã xác thực email..."
+                className="min-h-[38px] flex-1 rounded-xl border border-[#D97706]/35 bg-white px-3 font-mono-tech text-xs text-[#171719] focus:border-[#B45309] focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={verifyBusy || !verifyTokenInput.trim()}
+                className="min-h-[38px] rounded-xl border border-[#B45309] bg-white px-4 py-1.5 text-xs font-semibold text-[#B45309] hover:bg-[#FEF3C7] disabled:opacity-50"
+              >
+                Xác nhận mã
+              </button>
+            </form>
+            {verifyMsg && <p className="mt-2 text-xs font-medium text-[#166534]">{verifyMsg}</p>}
+            {verifyErr && <p className="mt-2 text-xs font-medium text-[#B91C1C]">{verifyErr}</p>}
+          </div>
+        )}
 
         {/* Navigation Tabs */}
         <div className="mb-6 flex flex-wrap gap-2" role="tablist">
@@ -252,7 +425,13 @@ export function AccountClient() {
               </h2>
               <button
                 type="button"
-                onClick={() => setShowAddrForm((v) => !v)}
+                onClick={() => {
+                  setEditingAddressId(null);
+                  setAddrForm(EMPTY_ADDR);
+                  setAddrFieldErrors({});
+                  setAddrFormError(null);
+                  setShowAddrForm((v) => !v);
+                }}
                 className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-[#C7381E] px-4 py-2 text-sm font-semibold text-white hover:bg-[#AE2E17]"
               >
                 <Plus className="h-4 w-4" />
@@ -262,31 +441,70 @@ export function AccountClient() {
 
             {showAddrForm && (
               <form
-                onSubmit={handleCreateAddress}
+                onSubmit={handleSaveAddress}
+                noValidate
                 className="grid gap-4 rounded-2xl border border-[#171719]/12 bg-white p-5 sm:grid-cols-2"
               >
-                {[
-                  { id: "addr-name", label: "Tên người nhận *", key: "receiverName" as const, placeholder: "Nguyễn Minh Quân" },
-                  { id: "addr-phone", label: "Số điện thoại *", key: "phone" as const, placeholder: "0901234567" },
-                  { id: "addr-prov", label: "Tỉnh / Thành phố *", key: "provinceCity" as const, placeholder: "TP. Hồ Chí Minh" },
-                  { id: "addr-dist", label: "Quận / Huyện *", key: "district" as const, placeholder: "Quận 1" },
-                  { id: "addr-ward", label: "Phường / Xã *", key: "ward" as const, placeholder: "Phường Bến Nghé" },
-                  { id: "addr-street", label: "Số nhà, tên đường *", key: "streetDetail" as const, placeholder: "142 Nguyễn Thị Minh Khai" },
-                ].map((f) => (
-                  <div key={f.id}>
-                    <label htmlFor={f.id} className="mb-1 block text-xs font-semibold text-[#171719]">
-                      {f.label}
-                    </label>
-                    <input
-                      id={f.id}
-                      required
-                      placeholder={f.placeholder}
-                      value={addrForm[f.key]}
-                      onChange={(e) => setAddrForm({ ...addrForm, [f.key]: e.target.value })}
-                      className="min-h-[44px] w-full rounded-xl border border-[#171719]/20 bg-white px-3.5 py-2 text-sm text-[#171719]"
-                    />
-                  </div>
-                ))}
+                {addrFormError && (
+                  <p role="alert" className="rounded-xl border border-[#B91C1C]/20 bg-[#FEF2F2] px-3.5 py-2.5 text-xs font-medium text-[#7F1D1D] sm:col-span-2">
+                    {addrFormError}
+                  </p>
+                )}
+                <div>
+                  <label htmlFor="addr-name" className="mb-1.5 block text-xs font-semibold text-[#171719]">
+                    Tên người nhận *
+                  </label>
+                  <input
+                    id="addr-name"
+                    required
+                    placeholder="Nguyễn Minh Quân"
+                    value={addrForm.receiverName}
+                    onChange={(e) => setAddrForm({ ...addrForm, receiverName: e.target.value })}
+                    className={`min-h-[46px] w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm text-[#171719] focus:outline-none ${
+                      addrFieldErrors.receiverName ? "border-[#B91C1C]" : "border-[#171719]/20 focus:border-[#C7381E]"
+                    }`}
+                  />
+                  {addrFieldErrors.receiverName && (
+                    <p role="alert" className="mt-1 text-xs font-medium text-[#B91C1C]">
+                      {addrFieldErrors.receiverName}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <label htmlFor="addr-phone" className="mb-1.5 block text-xs font-semibold text-[#171719]">
+                    Số điện thoại *
+                  </label>
+                  <input
+                    id="addr-phone"
+                    type="tel"
+                    required
+                    placeholder="0901234567"
+                    value={addrForm.phone}
+                    onChange={(e) => setAddrForm({ ...addrForm, phone: e.target.value })}
+                    className={`min-h-[46px] w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm text-[#171719] focus:outline-none ${
+                      addrFieldErrors.phone ? "border-[#B91C1C]" : "border-[#171719]/20 focus:border-[#C7381E]"
+                    }`}
+                  />
+                  {addrFieldErrors.phone && (
+                    <p role="alert" className="mt-1 text-xs font-medium text-[#B91C1C]">
+                      {addrFieldErrors.phone}
+                    </p>
+                  )}
+                </div>
+                <VietnamAddressPicker
+                  idPrefix="addr"
+                  value={addrForm}
+                  onChange={(next) => {
+                    setAddrForm({ ...addrForm, ...next });
+                    setAddrFieldErrors((prev) => ({
+                      ...prev,
+                      provinceCity: undefined,
+                      district: undefined,
+                      ward: undefined,
+                    }));
+                  }}
+                  errors={addrFieldErrors}
+                />
                 <label className="flex items-center gap-2 text-sm text-[#171719] sm:col-span-2">
                   <input
                     type="checkbox"
@@ -304,11 +522,14 @@ export function AccountClient() {
                     disabled={addrSubmitting}
                     className="min-h-[44px] rounded-xl bg-[#C7381E] px-5 py-2 text-sm font-semibold text-white hover:bg-[#AE2E17]"
                   >
-                    {addrSubmitting ? "Đang lưu…" : "Lưu địa chỉ"}
+                    {addrSubmitting ? "Đang lưu…" : editingAddressId ? "Cập nhật địa chỉ" : "Lưu địa chỉ"}
                   </button>
                   <button
                     type="button"
-                    onClick={() => setShowAddrForm(false)}
+                    onClick={() => {
+                      setShowAddrForm(false);
+                      setEditingAddressId(null);
+                    }}
                     className="min-h-[44px] rounded-xl border border-[#171719]/20 px-4 py-2 text-sm font-semibold text-[#595962]"
                   >
                     Hủy
@@ -345,6 +566,28 @@ export function AccountClient() {
                     </div>
 
                     <div className="mt-4 flex items-center gap-3 border-t border-[#171719]/10 pt-3">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingAddressId(addr.id);
+                          setAddrForm({
+                            receiverName: addr.receiverName,
+                            phone: addr.phone,
+                            provinceCity: addr.provinceCity,
+                            district: addr.district,
+                            ward: addr.ward,
+                            streetDetail: addr.streetDetail,
+                            isDefault: addr.isDefault,
+                          });
+                          setAddrFieldErrors({});
+                          setAddrFormError(null);
+                          setShowAddrForm(true);
+                        }}
+                        className="inline-flex min-h-[36px] items-center gap-1 text-xs font-semibold text-[#595962] hover:text-[#171719]"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        <span>Sửa</span>
+                      </button>
                       {!addr.isDefault && (
                         <button
                           type="button"
@@ -589,6 +832,179 @@ export function AccountClient() {
                   </div>
                 </div>
               ))
+            )}
+          </div>
+        )}
+        {/* Tab: Wishlist */}
+        {activeTab === "wishlist" && (
+          <div className="space-y-3" data-testid="account-wishlist-tab">
+            {wishlistItems.length === 0 ? (
+              <div className="rounded-2xl border border-[#171719]/10 bg-white p-6 text-sm text-[#595962]">
+                Chưa có sản phẩm yêu thích nào. Nhấn biểu tượng trái tim trên trang sản phẩm để lưu lại.
+              </div>
+            ) : (
+              <div className="grid gap-3 sm:grid-cols-2">
+                {wishlistItems.map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-center justify-between gap-3 rounded-2xl border border-[#171719]/10 bg-white p-4"
+                  >
+                    <div className="min-w-0">
+                      <Link
+                        href={`/products/${encodeURIComponent(item.productSlug)}`}
+                        className="block truncate font-heading text-sm font-bold text-[#171719] hover:text-[#C7381E]"
+                      >
+                        {item.productName}
+                      </Link>
+                      <p className="tabular-price mt-0.5 text-xs font-semibold text-[#C7381E]">
+                        {formatVnd(item.effectivePrice)}
+                      </p>
+                      <p className="text-[11px] text-[#595962]">
+                        {item.stockQty > 0 ? `Còn ${item.stockQty} sản phẩm` : "Tạm hết hàng"}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {item.variantId && item.stockQty > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => void addCartItem({ variantId: item.variantId!, quantity: 1 }, true)}
+                          className="rounded-lg bg-[#C7381E] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#AE2E17]"
+                        >
+                          Thêm giỏ
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => void removeWishlistItem(item.productId, item.productSlug)}
+                        aria-label={`Bỏ thích ${item.productName}`}
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[#171719]/15 text-[#595962] hover:text-[#B91C1C]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Tab: Returns & Warranty */}
+        {activeTab === "returns" && (
+          <div className="space-y-3" data-testid="account-returns-tab">
+            {isLoadingTab ? (
+              <div className="flex items-center gap-2 py-8 text-sm text-[#595962]">
+                <Loader2 className="h-4 w-4 animate-spin text-[#C7381E]" />
+                <span>Đang tải yêu cầu đổi trả / bảo hành…</span>
+              </div>
+            ) : returnsList.length === 0 ? (
+              <div className="rounded-2xl border border-[#171719]/10 bg-white p-6 text-sm text-[#595962]">
+                Bạn chưa có yêu cầu đổi trả hoặc bảo hành nào.
+              </div>
+            ) : (
+              returnsList.map((rw) => (
+                <div
+                  key={rw.id}
+                  className="rounded-2xl border border-[#171719]/10 bg-white p-5 text-sm"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-mono-tech font-bold text-[#171719]">
+                      {rw.orderCode} · {rw.requestType === "RETURN" ? "Đổi trả" : "Bảo hành"}
+                    </span>
+                    <span className="rounded-md bg-[#F6F5F2] px-2.5 py-0.5 text-xs font-semibold text-[#171719]">
+                      {rw.status}
+                    </span>
+                  </div>
+                  <p className="mt-1 font-semibold">{rw.productName}</p>
+                  <p className="mt-0.5 text-xs text-[#595962]">Lý do: {rw.reason}</p>
+                  {rw.resolutionNote && (
+                    <p className="mt-1 text-xs font-medium text-[#0F6E4A]">
+                      Phản hồi: {rw.resolutionNote}
+                    </p>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {/* Tab 5: Active Login Sessions */}
+        {activeTab === "sessions" && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#171719]/10 bg-white p-5">
+              <div className="flex items-start gap-2.5">
+                <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#C7381E]" />
+                <div>
+                  <h2 className="font-heading text-base font-bold">Thiết bị &amp; phiên đăng nhập</h2>
+                  <p className="text-xs text-[#595962]">
+                    Thu hồi quyền truy cập trên các thiết bị bạn không còn sử dụng.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                data-testid="logout-all-sessions-btn"
+                onClick={() => void handleLogoutAllSessions()}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-[#B91C1C]/35 bg-[#FEF2F2] px-4 py-2 text-xs font-semibold text-[#991B1B] hover:bg-[#FEE2E2]"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Đăng xuất tất cả thiết bị
+              </button>
+            </div>
+
+            {sessionActionMsg && (
+              <p className="rounded-xl border border-[#15803D]/25 bg-[#F0FDF4] px-4 py-2.5 text-xs font-medium text-[#166534]">
+                {sessionActionMsg}
+              </p>
+            )}
+
+            {isLoadingTab ? (
+              <div className="flex items-center gap-2 py-8 text-sm text-[#595962]">
+                <Loader2 className="h-4 w-4 animate-spin text-[#C7381E]" />
+                <span>Đang tải danh sách phiên đăng nhập…</span>
+              </div>
+            ) : sessions.length === 0 ? (
+              <div className="rounded-2xl border border-[#171719]/10 bg-white p-6 text-sm text-[#595962]">
+                Không tìm thấy phiên đăng nhập nào đang hoạt động.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {sessions.map((s) => (
+                  <div
+                    key={s.id}
+                    data-testid={`session-item-${s.id}`}
+                    className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#171719]/10 bg-white p-5"
+                  >
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-bold text-[#171719]">
+                          {s.deviceName || "Thiết bị không xác định"}
+                          {s.browser ? ` · ${s.browser}` : ""}
+                        </span>
+                        {s.isCurrent && (
+                          <span className="rounded-md bg-[#15803D] px-2 py-0.5 text-[10px] font-semibold text-white">
+                            Phiên hiện tại
+                          </span>
+                        )}
+                      </div>
+                      <p className="font-mono-tech text-xs text-[#595962]">
+                        IP: {s.ipAddress || "N/A"} · Hoạt động gần nhất:{" "}
+                        {new Date(s.lastActiveAt).toLocaleString("vi-VN")}
+                      </p>
+                    </div>
+                    {!s.isCurrent && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRevokeSession(s.id)}
+                        className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#171719]/20 px-3.5 py-1.5 text-xs font-semibold text-[#171719] hover:border-[#B91C1C] hover:text-[#B91C1C]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        Thu hồi
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
             )}
           </div>
         )}

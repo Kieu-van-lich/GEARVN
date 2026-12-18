@@ -174,6 +174,11 @@ export function AiChatPanel({ categories, onCloseModal }: AiChatPanelProps) {
                   <span>Trợ lý GEARVN Atelier</span>
                 </p>
               )}
+              {(entry.response?.isFallback || entry.response?.source === "mock-rule-v1") && (
+                <p className="mb-1.5 rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] text-amber-900">
+                  Hệ thống đang sử dụng gợi ý dự phòng dựa trên thông tin sản phẩm hiện có.
+                </p>
+              )}
               <p className="whitespace-pre-line">{entry.content}</p>
             </div>
 
@@ -222,8 +227,25 @@ export function AiChatPanel({ categories, onCloseModal }: AiChatPanelProps) {
       </div>
 
       {error && (
-        <div role="alert" className="rounded-xl border border-[#B91C1C]/25 bg-[#FEF2F2] px-3.5 py-2 text-xs text-[#7F1D1D]">
-          {error}
+        <div
+          role="alert"
+          data-testid="ai-chat-error"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#B91C1C]/25 bg-[#FEF2F2] px-3.5 py-2 text-xs text-[#7F1D1D]"
+        >
+          <span>{error}</span>
+          {entries.some((e) => e.role === "user") && (
+            <button
+              type="button"
+              disabled={isSending}
+              onClick={() => {
+                const lastUser = [...entries].reverse().find((e) => e.role === "user");
+                if (lastUser) void sendMessage(lastUser.content);
+              }}
+              className="rounded-lg bg-[#BB4024] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#9E341C] disabled:opacity-50"
+            >
+              Thử lại
+            </button>
+          )}
         </div>
       )}
 

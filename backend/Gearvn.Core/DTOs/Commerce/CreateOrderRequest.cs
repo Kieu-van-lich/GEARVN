@@ -34,5 +34,7 @@ public class CreateOrderRequest
     [MaxLength(128)]
     public string? SessionToken { get; set; }
 
+    public long? ExpectedTotalAmount { get; set; }
+
     public List<CreateOrderItemRequest>? Items { get; set; }
 }

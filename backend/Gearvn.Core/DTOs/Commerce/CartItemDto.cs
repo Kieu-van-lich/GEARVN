@@ -17,7 +17,12 @@ public class CartItemDto
     public List<CustomBuildComponentSummaryDto> CustomComponents { get; set; } = [];
     public string? PreviewImageUrl { get; set; }
     public long UnitPrice { get; set; }
+    public long? PreviousUnitPrice { get; set; }
+    public bool PriceChanged { get; set; }
     public int Quantity { get; set; }
     public long LineTotal { get; set; }
     public int AvailableStock { get; set; }
+    public bool IsUnavailable { get; set; }
+    public string? UnavailableReason { get; set; }
+    public bool StockAdjusted { get; set; }
 }

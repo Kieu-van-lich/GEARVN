@@ -1,7 +1,20 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { Loader2, Lock, Mail, Phone, RefreshCw, User as UserIcon, X } from "lucide-react";
+import {
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Loader2,
+  Lock,
+  Mail,
+  Phone,
+  RefreshCw,
+  User as UserIcon,
+  X,
+} from "lucide-react";
+import { apiFetch } from "@/lib/api-client";
 import { useAuthStore } from "@/stores/auth-store";
 import { useDialogFocusTrap } from "@/components/ui/useDialogFocusTrap";
 
@@ -28,7 +41,6 @@ declare global {
   }
 }
 
-// Module-level singleton guard so google.accounts.id.initialize() runs AT MOST ONCE per app lifecycle
 let gsiInitializedForClientId: string | null = null;
 let activeCredentialCallback: ((credential: string) => void) | null = null;
 
@@ -219,6 +231,25 @@ function SingletonGoogleSignInButton({
   );
 }
 
+function getPasswordStrength(pwd: string): {
+  score: number;
+  label: string;
+  color: string;
+  checks: { len: boolean; upper: boolean; lower: boolean; digit: boolean };
+} {
+  const checks = {
+    len: pwd.length >= 8,
+    upper: /[A-Z]/.test(pwd),
+    lower: /[a-z]/.test(pwd),
+    digit: /\d/.test(pwd),
+  };
+  const score = [checks.len, checks.upper, checks.lower, checks.digit].filter(Boolean).length;
+  if (score <= 1) return { score, label: "Yếu", color: "bg-[#DC2626]", checks };
+  if (score === 2) return { score, label: "Trung bình", color: "bg-[#D97706]", checks };
+  if (score === 3) return { score, label: "Khá", color: "bg-[#2563EB]", checks };
+  return { score, label: "Mạnh", color: "bg-[#15803D]", checks };
+}
+
 export function AuthModal() {
   const isAuthModalOpen = useAuthStore((s) => s.isAuthModalOpen);
   const authModalTab = useAuthStore((s) => s.authModalTab);
@@ -232,8 +263,17 @@ export function AuthModal() {
 
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [fullName, setFullName] = useState("");
   const [phone, setPhone] = useState("");
+
+  // Forgot / Reset Password state
+  const [resetStep, setResetStep] = useState<"request" | "confirm">("request");
+  const [resetToken, setResetToken] = useState("");
+  const [resetNewPassword, setResetNewPassword] = useState("");
+  const [forgotBusy, setForgotBusy] = useState(false);
+  const [forgotMessage, setForgotMessage] = useState<string | null>(null);
+  const [forgotError, setForgotError] = useState<string | null>(null);
 
   const dialogRef = useRef<HTMLDivElement>(null);
   useDialogFocusTrap(isAuthModalOpen, dialogRef, closeAuthModal);
@@ -245,21 +285,75 @@ export function AuthModal() {
     [loginWithGoogle],
   );
 
+  useEffect(() => {
+    if (authModalTab !== "forgot") {
+      setForgotMessage(null);
+      setForgotError(null);
+      setResetStep("request");
+    }
+  }, [authModalTab]);
+
   if (!isAuthModalOpen) {
     return null;
   }
+
+  const strength = getPasswordStrength(authModalTab === "forgot" ? resetNewPassword : password);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (authModalTab === "login") {
       await loginWithEmail(email.trim(), password);
-    } else {
+    } else if (authModalTab === "register") {
       await register({
         email: email.trim(),
         password,
         fullName: fullName.trim(),
         phone: phone.trim() || undefined,
       });
+    } else if (resetStep === "request") {
+      setForgotBusy(true);
+      setForgotError(null);
+      setForgotMessage(null);
+      try {
+        const res = await apiFetch<{ message: string }>("/api/auth/forgot-password", {
+          method: "POST",
+          skipAuth: true,
+          body: JSON.stringify({ email: email.trim() }),
+        });
+        setForgotMessage(
+          res.message ||
+            "Nếu email tồn tại, chúng tôi đã gửi hướng dẫn đặt lại mật khẩu.",
+        );
+        setResetStep("confirm");
+      } catch (err) {
+        setForgotError(err instanceof Error ? err.message : "Không thể gửi yêu cầu lúc này.");
+      } finally {
+        setForgotBusy(false);
+      }
+    } else {
+      setForgotBusy(true);
+      setForgotError(null);
+      setForgotMessage(null);
+      try {
+        const res = await apiFetch<{ message: string }>("/api/auth/reset-password", {
+          method: "POST",
+          skipAuth: true,
+          body: JSON.stringify({
+            token: resetToken.trim(),
+            newPassword: resetNewPassword,
+          }),
+        });
+        setForgotMessage(res.message || "Đặt lại mật khẩu thành công. Vui lòng đăng nhập.");
+        setResetToken("");
+        setResetNewPassword("");
+        setTimeout(() => {
+          setAuthModalTab("login");
+        }, 1200);
+      } catch (err) {
+        setForgotError(err instanceof Error ? err.message : "Mã đặt lại không hợp lệ.");
+      } finally {
+        setForgotBusy(false);
+      }
     }
   };
 
@@ -283,7 +377,11 @@ export function AuthModal() {
           <div>
             <p className="text-xs font-semibold text-[#C7381E]">GEARVN Atelier</p>
             <h2 className="mt-1 font-heading text-xl font-bold">
-              {authModalTab === "login" ? "Đăng nhập tài khoản" : "Tạo tài khoản mới"}
+              {authModalTab === "login"
+                ? "Đăng nhập tài khoản"
+                : authModalTab === "register"
+                  ? "Tạo tài khoản mới"
+                  : "Quên mật khẩu"}
             </h2>
           </div>
           <button
@@ -298,46 +396,76 @@ export function AuthModal() {
         </div>
 
         {/* Mode Switch */}
-        <div
-          className="mt-5 grid grid-cols-2 rounded-xl border border-[#171719]/12 bg-[#F6F5F2] p-1"
-          role="tablist"
-        >
-          <button
-            type="button"
-            role="tab"
-            data-testid="auth-tab-login"
-            aria-selected={authModalTab === "login"}
-            onClick={() => setAuthModalTab("login")}
-            className={`min-h-[40px] rounded-lg py-2 text-sm font-semibold transition-colors ${
-              authModalTab === "login"
-                ? "bg-[#171719] text-white"
-                : "text-[#595962] hover:text-[#171719]"
-            }`}
+        {authModalTab !== "forgot" ? (
+          <div
+            className="mt-5 grid grid-cols-2 rounded-xl border border-[#171719]/12 bg-[#F6F5F2] p-1"
+            role="tablist"
           >
-            Đăng nhập
-          </button>
-          <button
-            type="button"
-            role="tab"
-            data-testid="auth-tab-register"
-            aria-selected={authModalTab === "register"}
-            onClick={() => setAuthModalTab("register")}
-            className={`min-h-[40px] rounded-lg py-2 text-sm font-semibold transition-colors ${
-              authModalTab === "register"
-                ? "bg-[#171719] text-white"
-                : "text-[#595962] hover:text-[#171719]"
-            }`}
-          >
-            Đăng ký
-          </button>
-        </div>
+            <button
+              type="button"
+              role="tab"
+              data-testid="auth-tab-login"
+              aria-selected={authModalTab === "login"}
+              onClick={() => setAuthModalTab("login")}
+              className={`min-h-[40px] rounded-lg py-2 text-sm font-semibold transition-colors ${
+                authModalTab === "login"
+                  ? "bg-[#171719] text-white"
+                  : "text-[#595962] hover:text-[#171719]"
+              }`}
+            >
+              Đăng nhập
+            </button>
+            <button
+              type="button"
+              role="tab"
+              data-testid="auth-tab-register"
+              aria-selected={authModalTab === "register"}
+              onClick={() => setAuthModalTab("register")}
+              className={`min-h-[40px] rounded-lg py-2 text-sm font-semibold transition-colors ${
+                authModalTab === "register"
+                  ? "bg-[#171719] text-white"
+                  : "text-[#595962] hover:text-[#171719]"
+              }`}
+            >
+              Đăng ký
+            </button>
+          </div>
+        ) : (
+          <div className="mt-4 flex items-center justify-between text-xs">
+            <button
+              type="button"
+              onClick={() => setAuthModalTab("login")}
+              className="font-semibold text-[#C7381E] hover:underline"
+            >
+              ← Quay lại đăng nhập
+            </button>
+            <button
+              type="button"
+              onClick={() => setResetStep(resetStep === "request" ? "confirm" : "request")}
+              className="font-medium text-[#595962] hover:text-[#171719]"
+            >
+              {resetStep === "request" ? "Đã có mã đặt lại?" : "Gửi lại mã"}
+            </button>
+          </div>
+        )}
 
-        {error && (
+        {(error || forgotError) && (
           <div
             role="alert"
             className="mt-4 rounded-xl border border-[#B91C1C]/25 bg-[#FEF2F2] px-3.5 py-2.5 text-xs font-medium text-[#7F1D1D]"
           >
-            {error}
+            {forgotError ?? error}
+          </div>
+        )}
+
+        {forgotMessage && (
+          <div
+            role="status"
+            data-testid="auth-forgot-message"
+            className="mt-4 flex items-start gap-2 rounded-xl border border-[#15803D]/30 bg-[#F0FDF4] px-3.5 py-2.5 text-xs font-medium text-[#166534]"
+          >
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>{forgotMessage}</span>
           </div>
         )}
 
@@ -389,96 +517,212 @@ export function AuthModal() {
             </>
           )}
 
-          <div>
-            <label
-              htmlFor="auth-email"
-              className="mb-1 block text-xs font-semibold text-[#171719]"
-            >
-              Email
-            </label>
-            <div className="relative">
-              <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#595962]" />
-              <input
-                id="auth-email"
-                data-autofocus
-                type="email"
-                required
-                autoComplete="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="email@cuaban.vn"
-                className="min-h-[46px] w-full rounded-xl border border-[#171719]/20 bg-white py-2.5 pl-10 pr-3 text-sm text-[#171719] placeholder:text-[#595962]/65 focus:border-[#C7381E] focus:outline-none"
-              />
+          {(authModalTab !== "forgot" || resetStep === "request") && (
+            <div>
+              <label
+                htmlFor="auth-email"
+                className="mb-1 block text-xs font-semibold text-[#171719]"
+              >
+                Email
+              </label>
+              <div className="relative">
+                <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#595962]" />
+                <input
+                  id="auth-email"
+                  data-autofocus
+                  type="email"
+                  required
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="email@cuaban.vn"
+                  className="min-h-[46px] w-full rounded-xl border border-[#171719]/20 bg-white py-2.5 pl-10 pr-3 text-sm text-[#171719] placeholder:text-[#595962]/65 focus:border-[#C7381E] focus:outline-none"
+                />
+              </div>
             </div>
-          </div>
+          )}
 
-          <div>
-            <label
-              htmlFor="auth-password"
-              className="mb-1 block text-xs font-semibold text-[#171719]"
-            >
-              Mật khẩu (tối thiểu 8 ký tự)
-            </label>
-            <div className="relative">
-              <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#595962]" />
-              <input
-                id="auth-password"
-                type="password"
-                required
-                minLength={8}
-                autoComplete={authModalTab === "login" ? "current-password" : "new-password"}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
-                className="min-h-[46px] w-full rounded-xl border border-[#171719]/20 bg-white py-2.5 pl-10 pr-3 text-sm text-[#171719] placeholder:text-[#595962]/65 focus:border-[#C7381E] focus:outline-none"
-              />
+          {authModalTab === "forgot" && resetStep === "confirm" && (
+            <>
+              <div>
+                <label
+                  htmlFor="auth-reset-token"
+                  className="mb-1 block text-xs font-semibold text-[#171719]"
+                >
+                  Mã đặt lại mật khẩu
+                </label>
+                <div className="relative">
+                  <KeyRound className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#595962]" />
+                  <input
+                    id="auth-reset-token"
+                    data-testid="auth-reset-token-input"
+                    type="text"
+                    required
+                    value={resetToken}
+                    onChange={(e) => setResetToken(e.target.value)}
+                    placeholder="Dán mã từ email"
+                    className="min-h-[46px] w-full rounded-xl border border-[#171719]/20 bg-white py-2.5 pl-10 pr-3 font-mono-tech text-xs text-[#171719] placeholder:text-[#595962]/65 focus:border-[#C7381E] focus:outline-none"
+                  />
+                </div>
+              </div>
+              <div>
+                <label
+                  htmlFor="auth-reset-password"
+                  className="mb-1 block text-xs font-semibold text-[#171719]"
+                >
+                  Mật khẩu mới
+                </label>
+                <div className="relative">
+                  <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#595962]" />
+                  <input
+                    id="auth-reset-password"
+                    data-testid="auth-reset-password-input"
+                    type={showPassword ? "text" : "password"}
+                    required
+                    minLength={8}
+                    value={resetNewPassword}
+                    onChange={(e) => setResetNewPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="min-h-[46px] w-full rounded-xl border border-[#171719]/20 bg-white py-2.5 pl-10 pr-10 text-sm text-[#171719] placeholder:text-[#595962]/65 focus:border-[#C7381E] focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                    className="absolute right-2.5 top-1/2 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-[#595962] hover:bg-[#F6F5F2] hover:text-[#171719]"
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
+
+          {authModalTab !== "forgot" && (
+            <div>
+              <div className="mb-1 flex items-center justify-between">
+                <label
+                  htmlFor="auth-password"
+                  className="text-xs font-semibold text-[#171719]"
+                >
+                  Mật khẩu (tối thiểu 8 ký tự)
+                </label>
+                {authModalTab === "login" && (
+                  <button
+                    type="button"
+                    data-testid="auth-forgot-link"
+                    onClick={() => setAuthModalTab("forgot")}
+                    className="text-xs font-medium text-[#C7381E] hover:underline"
+                  >
+                    Quên mật khẩu?
+                  </button>
+                )}
+              </div>
+              <div className="relative">
+                <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#595962]" />
+                <input
+                  id="auth-password"
+                  type={showPassword ? "text" : "password"}
+                  required
+                  minLength={8}
+                  autoComplete={authModalTab === "login" ? "current-password" : "new-password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="min-h-[46px] w-full rounded-xl border border-[#171719]/20 bg-white py-2.5 pl-10 pr-10 text-sm text-[#171719] placeholder:text-[#595962]/65 focus:border-[#C7381E] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  data-testid="auth-password-toggle"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
+                  className="absolute right-2.5 top-1/2 inline-flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-[#595962] hover:bg-[#F6F5F2] hover:text-[#171719]"
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
             </div>
-          </div>
+          )}
+
+          {(authModalTab === "register" || (authModalTab === "forgot" && resetStep === "confirm")) &&
+            (authModalTab === "forgot" ? resetNewPassword : password).length > 0 && (
+              <div className="space-y-1.5 rounded-xl bg-[#F6F5F2] p-3 text-[11px]">
+                <div className="flex items-center justify-between">
+                  <span className="font-medium text-[#595962]">Độ mạnh mật khẩu</span>
+                  <span className="font-semibold text-[#171719]">{strength.label}</span>
+                </div>
+                <div className="grid grid-cols-4 gap-1">
+                  {[1, 2, 3, 4].map((idx) => (
+                    <div
+                      key={idx}
+                      className={`h-1 rounded-full ${
+                        idx <= strength.score ? strength.color : "bg-[#171719]/12"
+                      }`}
+                    />
+                  ))}
+                </div>
+                <p className="text-[#595962]">
+                  Cần tối thiểu 8 ký tự gồm chữ hoa, chữ thường và chữ số.
+                </p>
+              </div>
+            )}
 
           <button
             type="submit"
-            disabled={isSubmitting}
+            disabled={isSubmitting || forgotBusy}
             className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#C7381E] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#AE2E17] disabled:opacity-60"
           >
-            {isSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
-            <span>{authModalTab === "login" ? "Đăng nhập" : "Tạo tài khoản"}</span>
+            {(isSubmitting || forgotBusy) && <Loader2 className="h-4 w-4 animate-spin" />}
+            <span>
+              {authModalTab === "login"
+                ? "Đăng nhập"
+                : authModalTab === "register"
+                  ? "Tạo tài khoản"
+                  : resetStep === "request"
+                    ? "Gửi hướng dẫn đặt lại"
+                    : "Đặt lại mật khẩu"}
+            </span>
           </button>
         </form>
 
         {/* Always-visible Google OAuth Section (both Login and Register tabs) */}
-        <div
-          data-testid="auth-google-divider"
-          className="my-4 flex items-center gap-3"
-        >
-          <div className="h-px flex-1 bg-[#171719]/12" />
-          <span className="text-xs font-medium text-[#595962]">Hoặc</span>
-          <div className="h-px flex-1 bg-[#171719]/12" />
-        </div>
-
-        {HAS_GOOGLE_CLIENT_ID ? (
-          <SingletonGoogleSignInButton
-            clientId={GOOGLE_CLIENT_ID}
-            onCredential={handleGoogleCredential}
-          />
-        ) : (
-          <div
-            data-testid="google-signin-fallback-notice"
-            className="rounded-xl border border-[#171719]/12 bg-[#F6F5F2] px-4 py-3 text-left"
-          >
-            <div className="flex items-center gap-2.5">
-              <GoogleMarkIcon />
-              <p className="text-xs font-semibold text-[#171719]">
-                Đăng nhập nhanh bằng Google
-              </p>
+        {authModalTab !== "forgot" && (
+          <>
+            <div
+              data-testid="auth-google-divider"
+              className="my-4 flex items-center gap-3"
+            >
+              <div className="h-px flex-1 bg-[#171719]/12" />
+              <span className="text-xs font-medium text-[#595962]">Hoặc</span>
+              <div className="h-px flex-1 bg-[#171719]/12" />
             </div>
-            <p className="mt-1.5 text-xs leading-relaxed text-[#595962]">
-              Tính năng sẽ kích hoạt ngay khi bổ sung biến môi trường{" "}
-              <code className="font-mono-tech break-all rounded bg-white px-1.5 py-0.5 text-[11px] font-medium text-[#171719] ring-1 ring-[#171719]/10">
-                NEXT_PUBLIC_GOOGLE_CLIENT_ID
-              </code>{" "}
-              trong <code className="font-mono-tech text-[11px] text-[#171719]">frontend/.env.local</code>.
-            </p>
-          </div>
+
+            {HAS_GOOGLE_CLIENT_ID ? (
+              <SingletonGoogleSignInButton
+                clientId={GOOGLE_CLIENT_ID}
+                onCredential={handleGoogleCredential}
+              />
+            ) : (
+              <div
+                data-testid="google-signin-fallback-notice"
+                className="rounded-xl border border-[#171719]/12 bg-[#F6F5F2] px-4 py-3 text-left"
+              >
+                <div className="flex items-center gap-2.5">
+                  <GoogleMarkIcon />
+                  <p className="text-xs font-semibold text-[#171719]">
+                    Đăng nhập nhanh bằng Google
+                  </p>
+                </div>
+                <p className="mt-1.5 text-xs leading-relaxed text-[#595962]">
+                  Tính năng sẽ kích hoạt ngay khi bổ sung biến môi trường{" "}
+                  <code className="font-mono-tech break-all rounded bg-white px-1.5 py-0.5 text-[11px] font-medium text-[#171719] ring-1 ring-[#171719]/10">
+                    NEXT_PUBLIC_GOOGLE_CLIENT_ID
+                  </code>{" "}
+                  trong <code className="font-mono-tech text-[11px] text-[#171719]">frontend/.env.local</code>.
+                </p>
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

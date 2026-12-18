@@ -14,11 +14,23 @@ import {
 } from "@/lib/variant-media";
 import { formatVnd } from "@/lib/format";
 import {
+  applyDistrictChangeCascade,
+  applyProvinceChangeCascade,
+  searchVnDistricts,
+  searchVnProvinces,
+  validateShippingAddressFields,
+} from "@/lib/vn-addresses";
+import {
   getBookingStatusInfo,
   getOrderStatusInfo,
   getPaymentStatusInfo,
   getStationDisplayLabels,
 } from "@/lib/status-labels";
+import { getOfflineCatalog } from "@/components/studio/offline-catalog";
+import {
+  buildOfflineStudioPreview,
+  verifyBuildPreservesLocks,
+} from "@/components/studio/offline-build-optimizer";
 import type {
   CustomComponentOptionDto,
   ProductDetailDto,
@@ -267,4 +279,99 @@ test("Vietnamese status & showroom station labels are natural and free of raw En
   assert.equal(getPaymentStatusInfo("PAID").label, "Đã thanh toán");
   assert.equal(getPaymentStatusInfo("EXPIRED").label, "Quá hạn thanh toán");
   assert.equal(getBookingStatusInfo("CONFIRMED").label, "Đã xác nhận");
+});
+
+test("Studio 3D offline solver enforces locked components, incompatible locks, and real BOM budgets", () => {
+  // BUG 09: K-75 + Clack + 3M
+  const k75Catalog = getOfflineCatalog("gearvn-k75-pro");
+  const k75Res = buildOfflineStudioPreview(k75Catalog, {
+    budgetVnd: 3_000_000,
+    optimizationMode: "balanced",
+    soundPreference: "Clack",
+  });
+  assert.equal(k75Res.status, "ok");
+  assert.equal(k75Res.isFallback, true);
+  assert.ok(k75Res.builds.length >= 1);
+  for (const b of k75Res.builds) {
+    assert.ok(b.configurationTotal <= 3_000_000);
+    assert.ok(b.configurationTotal >= k75Catalog.basePrice);
+  }
+
+  // BUG 10: K-65 + k65-case-frost locked + Creamy preserves k65-case-frost in every build
+  const k65Catalog = getOfflineCatalog("gearvn-k65-he");
+  const k65Locked = buildOfflineStudioPreview(k65Catalog, {
+    budgetVnd: 4_000_000,
+    optimizationMode: "balanced",
+    soundPreference: "Creamy",
+    lockedCodes: ["k65-case-frost"],
+  });
+  assert.equal(k65Locked.status, "ok");
+  assert.ok(k65Locked.builds.length >= 1);
+  for (const b of k65Locked.builds) {
+    assert.ok(b.componentCodes.includes("k65-case-frost"));
+  }
+
+  // BUG 10 incompatible locks: case-pc + plate-brass on K-75
+  const k75Conflict = buildOfflineStudioPreview(k75Catalog, {
+    budgetVnd: 6_000_000,
+    optimizationMode: "balanced",
+    lockedCodes: ["case-pc", "plate-brass"],
+  });
+  assert.equal(k75Conflict.status, "incompatible_locks");
+  assert.equal(k75Conflict.builds.length, 0);
+  assert.ok(k75Conflict.conflictingComponentCodes?.includes("case-pc"));
+  assert.ok(k75Conflict.conflictingComponentCodes?.includes("plate-brass"));
+
+  // Pre-apply verification catches tampered builds dropping locked parts
+  const lockCheckBad = verifyBuildPreservesLocks(
+    k65Catalog,
+    ["k65-case-stealth", "k65-sw-magnetic-amber"],
+    ["k65-case-frost"],
+  );
+  assert.equal(lockCheckBad.ok, false);
+
+  // BUG 11: ARC-01 + 6M returns valid balanced build and minRequiredBudget >= basePrice
+  const arc01Catalog = getOfflineCatalog("gearvn-arc-01");
+  const arc01Res = buildOfflineStudioPreview(arc01Catalog, {
+    budgetVnd: 6_000_000,
+    optimizationMode: "balanced",
+    soundPreference: "Clack",
+  });
+  assert.equal(arc01Res.status, "ok");
+  assert.ok(arc01Res.builds.length >= 1);
+  assert.ok((arc01Res.minRequiredBudget ?? 0) >= arc01Catalog.basePrice);
+  assert.ok(arc01Res.builds[0].configurationTotal <= 6_000_000);
+});
+
+test("Vietnam address helper supports accent-insensitive search, cascade reset, and cross-province validation", () => {
+  const provinces = searchVnProvinces("ho chi minh");
+  assert.ok(provinces.includes("TP. Hồ Chí Minh"));
+  const districts = searchVnDistricts("Hà Nội", "hoan kiem");
+  assert.deepEqual(districts, ["Quận Hoàn Kiếm"]);
+
+  const initial = {
+    receiverName: "Nguyen Van A",
+    phone: "0901234567",
+    provinceCity: "Hà Nội",
+    district: "Quận Hoàn Kiếm",
+    ward: "Phường Hàng Bài",
+    streetDetail: "12 Hàng Bài",
+  };
+  const afterProvChange = applyProvinceChangeCascade(initial, "TP. Hồ Chí Minh");
+  assert.equal(afterProvChange.provinceCity, "TP. Hồ Chí Minh");
+  assert.equal(afterProvChange.district, "");
+  assert.equal(afterProvChange.ward, "");
+
+  const afterDistSelected = { ...afterProvChange, district: "Quận 1", ward: "Phường Bến Nghé" };
+  const afterDistChange = applyDistrictChangeCascade(afterDistSelected, "Quận 3");
+  assert.equal(afterDistChange.district, "Quận 3");
+  assert.equal(afterDistChange.ward, "");
+
+  const mismatchErrors = validateShippingAddressFields({
+    ...initial,
+    provinceCity: "TP. Hồ Chí Minh",
+    district: "Quận Hoàn Kiếm",
+    ward: "Phường Hàng Bài",
+  });
+  assert.ok(Boolean(mismatchErrors.district));
 });

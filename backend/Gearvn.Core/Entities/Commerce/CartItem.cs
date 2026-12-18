@@ -8,6 +8,7 @@ public class CartItem
     public Guid? VariantId { get; set; }
     public Guid? SavedConfigId { get; set; }
     public string? CustomSnapshotJson { get; set; }
+    public long? UnitPriceSnapshot { get; set; }
     public int Quantity { get; set; } = 1;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 

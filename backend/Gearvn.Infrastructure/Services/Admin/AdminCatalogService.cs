@@ -5,6 +5,7 @@ using Gearvn.Core.DTOs.Admin;
 using Gearvn.Core.DTOs.Catalog;
 using Gearvn.Core.Entities;
 using Gearvn.Core.Interfaces;
+using Gearvn.Core.Validation;
 using Gearvn.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -46,17 +47,23 @@ public class AdminCatalogService : IAdminCatalogService
     private readonly IConfiguration? _configuration;
     private readonly ILogger<AdminCatalogService>? _logger;
     private readonly IAiCatalogSyncService? _aiCatalogSync;
+    private readonly ICatalogCacheInvalidator? _cacheInvalidator;
+    private readonly IEmailSender? _emailSender;
 
     public AdminCatalogService(
         AppDbContext db,
         IConfiguration? configuration = null,
         ILogger<AdminCatalogService>? logger = null,
-        IAiCatalogSyncService? aiCatalogSync = null)
+        IAiCatalogSyncService? aiCatalogSync = null,
+        ICatalogCacheInvalidator? cacheInvalidator = null,
+        IEmailSender? emailSender = null)
     {
         _db = db;
         _configuration = configuration;
         _logger = logger;
         _aiCatalogSync = aiCatalogSync;
+        _cacheInvalidator = cacheInvalidator;
+        _emailSender = emailSender;
     }
 
     public async Task<List<AdminCategoryDto>> GetCategoriesAsync(CancellationToken ct = default)
@@ -162,6 +169,7 @@ public class AdminCatalogService : IAdminCatalogService
 
         _db.Categories.Add(category);
         await _db.SaveChangesAsync(ct);
+        _cacheInvalidator?.Invalidate();
         _aiCatalogSync?.TriggerBackgroundSync("admin-category-create");
 
         return CommerceResult<AdminCategoryDto>.Success(201, new AdminCategoryDto
@@ -229,6 +237,7 @@ public class AdminCatalogService : IAdminCatalogService
         }
 
         await _db.SaveChangesAsync(ct);
+        _cacheInvalidator?.Invalidate();
 
         var activeProductCount = await _db.Products
             .AsNoTracking()
@@ -258,6 +267,7 @@ public class AdminCatalogService : IAdminCatalogService
 
         category.IsActive = false;
         await _db.SaveChangesAsync(ct);
+        _cacheInvalidator?.Invalidate();
         return CommerceResult<bool>.Success(204, true);
     }
 
@@ -459,7 +469,17 @@ public class AdminCatalogService : IAdminCatalogService
         }
 
         _db.Products.Add(product);
+        product.SearchNormalized = VietnameseSearchNormalizer.BuildProductSearchText(
+            product.Name,
+            product.Slug,
+            product.Brand,
+            category.Name,
+            category.Slug,
+            product.ShortDesc,
+            product.SpecsJson,
+            product.Variants.Select(v => v.Sku));
         await _db.SaveChangesAsync(ct);
+        _cacheInvalidator?.Invalidate();
         _aiCatalogSync?.TriggerBackgroundSync("admin-product-create");
 
         var created = await LoadAdminProductByIdAsync(product.Id, ct);
@@ -592,6 +612,8 @@ public class AdminCatalogService : IAdminCatalogService
         }
 
         await _db.SaveChangesAsync(ct);
+        await RefreshProductSearchNormalizedAsync(product.Id, ct);
+        _cacheInvalidator?.Invalidate();
         _aiCatalogSync?.TriggerBackgroundSync("admin-product-update");
 
         var updated = await LoadAdminProductByIdAsync(product.Id, ct);
@@ -620,6 +642,10 @@ public class AdminCatalogService : IAdminCatalogService
         if (outcome.Result.Succeeded && outcome.CandidateImageUrls.Count > 0)
         {
             await TryDeleteUnreferencedProductImageFilesAsync(outcome.CandidateImageUrls, ct);
+        }
+        if (outcome.Result.Succeeded)
+        {
+            _cacheInvalidator?.Invalidate();
         }
 
         return outcome.Result;
@@ -950,6 +976,8 @@ public class AdminCatalogService : IAdminCatalogService
 
         _db.ProductVariants.Add(variant);
         await _db.SaveChangesAsync(ct);
+        await RefreshProductSearchNormalizedAsync(productId, ct);
+        _cacheInvalidator?.Invalidate();
 
         return CommerceResult<AdminVariantDto>.Success(201, MapToAdminVariantDto(variant, product.BasePrice));
     }
@@ -1084,6 +1112,7 @@ public class AdminCatalogService : IAdminCatalogService
         {
             variant.PriceOverride = request.PriceOverride.Value;
         }
+        var previousStock = variant.StockQty;
         if (request.StockQty.HasValue)
         {
             variant.StockQty = request.StockQty.Value;
@@ -1094,7 +1123,59 @@ public class AdminCatalogService : IAdminCatalogService
         }
 
         await _db.SaveChangesAsync(ct);
+        await RefreshProductSearchNormalizedAsync(variant.ProductId, ct);
+        _cacheInvalidator?.Invalidate();
+
+        // Trigger Back-in-Stock email alerts ONLY when stock transitions 0 -> >0
+        if (previousStock == 0 && variant.StockQty > 0 && _emailSender is not null)
+        {
+            var subs = await _db.BackInStockSubscriptions
+                .Where(b => b.VariantId == variant.Id && !b.IsNotified)
+                .ToListAsync(ct);
+
+            foreach (var sub in subs)
+            {
+                var subject = $"[GEARVN Atelier] {variant.Product.Name} ({variant.Name}) đã có hàng trở lại";
+                var body = $"Xin chào,\n\nPhiên bản {variant.Product.Name} - {variant.Name} bạn đang quan tâm đã có hàng trở lại ({variant.StockQty} sản phẩm).\n\nTrân trọng,\nGEARVN Atelier";
+                var sendRes = await _emailSender.SendAsync(sub.Email, subject, body, variant.Sku, ct);
+                if (sendRes.Sent)
+                {
+                    sub.IsNotified = true;
+                    sub.NotifiedAt = DateTime.UtcNow;
+                }
+            }
+            if (subs.Count > 0)
+            {
+                await _db.SaveChangesAsync(ct);
+            }
+        }
+
         return CommerceResult<AdminVariantDto>.Success(200, MapToAdminVariantDto(variant, variant.Product.BasePrice));
+    }
+
+    private async Task RefreshProductSearchNormalizedAsync(Guid productId, CancellationToken ct)
+    {
+        var product = await _db.Products
+            .Include(p => p.Category)
+            .Include(p => p.Variants)
+            .FirstOrDefaultAsync(p => p.Id == productId, ct);
+        if (product is null) return;
+
+        var computed = VietnameseSearchNormalizer.BuildProductSearchText(
+            product.Name,
+            product.Slug,
+            product.Brand,
+            product.Category?.Name,
+            product.Category?.Slug,
+            product.ShortDesc,
+            product.SpecsJson,
+            product.Variants.Select(v => v.Sku));
+
+        if (!string.Equals(product.SearchNormalized, computed, StringComparison.Ordinal))
+        {
+            product.SearchNormalized = computed;
+            await _db.SaveChangesAsync(ct);
+        }
     }
 
     public async Task<CommerceResult<bool>> DeactivateVariantAsync(Guid variantId, CancellationToken ct = default)

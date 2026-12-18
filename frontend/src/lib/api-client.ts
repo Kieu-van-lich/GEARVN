@@ -1,8 +1,22 @@
 import { useColdStartStore } from "@/stores/cold-start-store";
 
 const TOKEN_STORAGE_KEY = "gearvn_access_token";
+const REFRESH_TOKEN_STORAGE_KEY = "gearvn_refresh_token";
 const CART_SESSION_KEY = "gearvn_cart_session_id";
 const COLD_START_THRESHOLD_MS = 2500;
+
+const NO_REFRESH_PATHS = [
+  "/api/auth/login",
+  "/api/auth/register",
+  "/api/auth/google",
+  "/api/auth/refresh",
+  "/api/auth/logout",
+  "/api/auth/forgot-password",
+  "/api/auth/reset-password",
+  "/api/auth/verify-email",
+];
+
+let refreshInFlight: Promise<string | null> | null = null;
 
 export function getApiBaseUrl(): string {
   const configured = process.env.NEXT_PUBLIC_API_URL?.trim();
@@ -34,6 +48,33 @@ export function setStoredAccessToken(token: string | null): void {
   }
 }
 
+export function getStoredRefreshToken(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(REFRESH_TOKEN_STORAGE_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredRefreshToken(token: string | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (token) {
+      window.localStorage.setItem(REFRESH_TOKEN_STORAGE_KEY, token);
+    } else {
+      window.localStorage.removeItem(REFRESH_TOKEN_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage restriction errors
+  }
+}
+
+export function clearStoredAuthTokens(): void {
+  setStoredAccessToken(null);
+  setStoredRefreshToken(null);
+}
+
 function generateUuidV4(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
@@ -62,18 +103,74 @@ export function getOrCreateCartSessionId(): string | null {
 export class ApiError extends Error {
   status: number;
   payload: unknown;
+  errorCode?: string;
+  fieldErrors?: Record<string, string>;
 
   constructor(status: number, message: string, payload?: unknown) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.payload = payload;
+    if (payload && typeof payload === "object") {
+      const obj = payload as { errorCode?: unknown; fieldErrors?: unknown };
+      if (typeof obj.errorCode === "string") {
+        this.errorCode = obj.errorCode;
+      }
+      if (obj.fieldErrors && typeof obj.fieldErrors === "object") {
+        this.fieldErrors = obj.fieldErrors as Record<string, string>;
+      }
+    }
   }
+}
+
+async function tryRefreshAccessToken(): Promise<string | null> {
+  if (typeof window === "undefined") return null;
+  if (refreshInFlight) return refreshInFlight;
+
+  const refreshToken = getStoredRefreshToken();
+  if (!refreshToken) return null;
+
+  refreshInFlight = (async () => {
+    try {
+      const res = await fetch(`${getApiBaseUrl()}/api/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refreshToken }),
+      });
+
+      if (!res.ok) {
+        clearStoredAuthTokens();
+        return null;
+      }
+
+      const data = (await res.json()) as {
+        accessToken?: string;
+        refreshToken?: string | null;
+      };
+      if (!data.accessToken) {
+        clearStoredAuthTokens();
+        return null;
+      }
+
+      setStoredAccessToken(data.accessToken);
+      if (data.refreshToken) {
+        setStoredRefreshToken(data.refreshToken);
+      }
+      return data.accessToken;
+    } catch {
+      return null;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
 }
 
 export interface ApiFetchOptions extends RequestInit {
   skipAuth?: boolean;
   trackColdStart?: boolean;
+  _retriedAfterRefresh?: boolean;
 }
 
 export async function apiFetch<T>(
@@ -83,6 +180,7 @@ export async function apiFetch<T>(
   const {
     skipAuth = false,
     trackColdStart = true,
+    _retriedAfterRefresh = false,
     headers: customHeaders,
     ...rest
   } = options;
@@ -125,11 +223,38 @@ export async function apiFetch<T>(
     ? path
     : `${getApiBaseUrl()}${path.startsWith("/") ? "" : "/"}${path}`;
 
+  const pathOnly = normalizedPath.toLowerCase();
+  const canAttemptRefresh =
+    isBrowser &&
+    !skipAuth &&
+    !_retriedAfterRefresh &&
+    Boolean(getStoredRefreshToken()) &&
+    !NO_REFRESH_PATHS.some((p) => pathOnly.includes(p));
+
   try {
     const response = await fetch(normalizedPath, {
       ...rest,
       headers,
     });
+
+    if (response.status === 401 && canAttemptRefresh) {
+      const newToken = await tryRefreshAccessToken();
+      if (shouldTrack) {
+        if (timer) clearTimeout(timer);
+        useColdStartStore.getState().endRequest(markedSlow, null);
+      }
+      if (newToken) {
+        const retryHeaders = new Headers(customHeaders);
+        retryHeaders.set("Authorization", `Bearer ${newToken}`);
+        return apiFetch<T>(path, {
+          ...rest,
+          skipAuth,
+          trackColdStart,
+          headers: retryHeaders,
+          _retriedAfterRefresh: true,
+        });
+      }
+    }
 
     if (response.status === 204) {
       if (shouldTrack) {

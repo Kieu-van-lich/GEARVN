@@ -54,9 +54,10 @@ npm run dev
 1. **Tự động khi khởi động**: `AiCatalogSyncHostedService` tự đẩy toàn bộ sản phẩm đang `ACTIVE`, biến thể, thông số `specsJson` và cây linh kiện Studio 3D sang `POST /internal/catalog/sync`.
 2. **Tự động khi Admin sửa dữ liệu**: Mọi thao tác tạo/cập nhật/xóa sản phẩm, biến thể, linh kiện 3D hoặc danh mục trong `AdminCatalogService` đều kích hoạt đồng bộ nền không chặn.
 3. **Đồng bộ thủ công**: Đăng nhập tài khoản `ADMIN` → mở `/admin/ai-insights` → bấm **Đồng bộ Catalog sang AI** (`POST /api/ai/sync-catalog`).
-4. **Cơ chế chống sập (Graceful Degradation)**:
-   - Nếu Python AI Service ngủ đông (cold-start) hoặc mất kết nối, `HttpAiAdvisorService` tự chuyển sang `MockAiAdvisorService` (chạy trực tiếp trên SQL Server với đầy đủ Hard Constraints) mà không làm gián đoạn trải nghiệm mua sắm.
+4. **Cơ chế chống sập (Graceful Degradation 3 tầng)**:
+   - Nếu Python AI Service ngủ đông (cold-start) hoặc mất kết nối, `HttpAiAdvisorService` tự chuyển sang `MockAiAdvisorService` (chạy trực tiếp trên SQL Server với đầy đủ Hard Constraints & `lockedComponentCodes`, đặt `isFallback = true`). Nếu Frontend mất kết nối Backend trên Studio 3D, `offline-build-optimizer.ts` tự giải tổ hợp hợp lệ theo BOM/lock cục bộ.
    - Nếu một lần đồng bộ catalog gửi dữ liệu lỗi, `AtomicCatalogStore` giữ nguyên snapshot hợp lệ trước đó.
 5. **Kiểm tra sức khỏe sau khi triển khai**:
-   - `GET <ai-service>/health/ready` → kỳ vọng `200`, `modelReady: true`, `catalogFreshness: "fresh"`.
-   - `GET <api>/api/ai/insights` (kèm JWT `ADMIN`) → kiểm tra `remoteAiHealthy: true`, `indexedProducts` khớp DB, `overBudgetViolationRate = 0`.
+   - `GET <ai-service>/health` hoặc `/health/ready` → kỳ vọng `200`, `modelReady: true`, `catalogFreshness: "fresh"`, `indexed_items >= 11`.
+   - `GET <api>/api/health` → kỳ vọng `200`, `dbConnected: true`, `applicationVersion`, `gitCommit`, `aiContractVersion: "gearvn-hybrid-ml-v2.0"`.
+   - `GET <api>/api/ai/insights` (kèm JWT `ADMIN`) → kiểm tra `remoteAiHealthy: true`, `indexedProducts` khớp DB, `overBudgetViolationRate = 0` (lưu ý telemetry lưu `in-memory`, tự reset khi backend restart/spin-down).

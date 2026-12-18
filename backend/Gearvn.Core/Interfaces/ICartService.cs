@@ -2,10 +2,21 @@ using Gearvn.Core.DTOs.Commerce;
 
 namespace Gearvn.Core.Interfaces;
 
-public sealed record CommerceResult<T>(bool Succeeded, int StatusCode, T? Data, string? ErrorMessage)
+public sealed record CommerceResult<T>(
+    bool Succeeded,
+    int StatusCode,
+    T? Data,
+    string? ErrorMessage,
+    string? ErrorCode = null,
+    IReadOnlyDictionary<string, string>? FieldErrors = null)
 {
-    public static CommerceResult<T> Success(int statusCode, T data) => new(true, statusCode, data, null);
-    public static CommerceResult<T> Failure(int statusCode, string errorMessage) => new(false, statusCode, default, errorMessage);
+    public static CommerceResult<T> Success(int statusCode, T data) => new(true, statusCode, data, null, null, null);
+    public static CommerceResult<T> Failure(
+        int statusCode,
+        string errorMessage,
+        string? errorCode = null,
+        IReadOnlyDictionary<string, string>? fieldErrors = null) =>
+        new(false, statusCode, default, errorMessage, errorCode, fieldErrors);
 }
 
 public interface ICartService

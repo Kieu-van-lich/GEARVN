@@ -18,6 +18,8 @@ public class Order
     public DateTime? PaidAt { get; set; }
     public string OrderStatus { get; set; } = "PENDING";
     public string? Note { get; set; }
+    public DateTime? InventoryRestoredAt { get; set; }
+    public DateTime? VoucherRestoredAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public User? User { get; set; }

@@ -1,0 +1,38 @@
+sequenceDiagram
+    actor User
+    participant Web as CheckoutClient / CartDrawer
+    participant API as OrdersController / OrderService
+    participant DB as SQL Server
+    participant SePay as SePay Webhook
+
+    User->>Web: Xem giỏ hàng / chọn địa chỉ VN / chọn voucher
+    Web->>API: POST /api/orders/quote
+    API->>DB: Đọc giá hiện tại, tồn kho & voucher
+    API-->>Web: OrderQuoteDto (Subtotal, Discount, ShippingFee, GrandTotal, FreeShip)
+
+    User->>Web: Xác nhận đặt hàng
+    Web->>API: POST /api/orders (Header: Idempotency-Key, expectedTotalAmount)
+    API->>DB: Kiểm tra VietnamAddressValidator
+    API->>DB: Kiểm tra OrderIdempotencyRecord (ScopeKey, IdempotencyKey)
+    alt Trùng key + cùng payload
+        API-->>Web: 200 OK (trả lại đơn đã tạo, không trừ kho lần 2)
+    else Trùng key + khác payload
+        API-->>Web: 409 IDEMPOTENCY_CONFLICT
+    else Đơn mới
+        API->>DB: So khớp expectedTotalAmount (409 PRICE_CHANGED nếu lệch)
+        API->>DB: BEGIN TX -> Atomic Stock Deduct & VoucherUsage -> INSERT Order + StatusHistory -> COMMIT
+        API-->>Web: 201 Created (OrderDto + TrackingToken nếu Guest)
+    end
+
+    Web->>API: Poll GET /api/orders/{code}/payment-status (Header: X-Order-Tracking-Token)
+    API-->>Web: OrderPaymentStatusDto (tối thiểu dữ liệu, rate-limited)
+
+    SePay->>API: POST /api/payments/sepay-webhook (Apikey)
+    API->>DB: Kiểm tra idempotent ExternalTxId
+    alt Đơn hợp lệ & đủ tiền
+        API->>DB: Update PaymentStatus=PAID, OrderStatus=CONFIRMED
+        API-->>SePay: 200 processed
+    else Đơn đã hủy / hết hạn
+        API->>DB: Ghi log đối soát (KHÔNG mark PAID)
+        API-->>SePay: 200 late_payment_reconciliation
+    end

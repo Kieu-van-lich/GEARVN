@@ -36,6 +36,7 @@ public class CustomizerController : ControllerBase
     [HttpPost("calculate-price")]
     [AllowAnonymous]
     [ProducesResponseType(typeof(CalculatePriceResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     public async Task<IActionResult> CalculatePrice([FromBody] CalculatePriceRequest request, CancellationToken ct)
     {
@@ -71,6 +72,7 @@ public class CustomizerController : ControllerBase
     [HttpGet("configurations/my")]
     [Authorize]
     [ProducesResponseType(typeof(List<SavedConfigurationDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> GetMyConfigurations(CancellationToken ct)
     {
         var userId = GetCurrentUserIdOrNull();

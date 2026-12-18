@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Gearvn.Core.DTOs.Ai;
@@ -10,6 +11,82 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace Gearvn.Infrastructure.Services.Ai;
+
+public sealed class AiServiceCircuitBreaker
+{
+    private readonly object _gate = new();
+    private readonly int _failureThreshold;
+    private readonly TimeSpan _openDuration;
+    private readonly Func<DateTimeOffset> _utcNow;
+
+    private int _consecutiveFailures;
+    private DateTimeOffset? _openedUntil;
+    private bool _halfOpenProbeInFlight;
+
+    public AiServiceCircuitBreaker(
+        int failureThreshold = 3,
+        TimeSpan? openDuration = null,
+        Func<DateTimeOffset>? utcNow = null)
+    {
+        _failureThreshold = Math.Max(1, failureThreshold);
+        _openDuration = openDuration ?? TimeSpan.FromSeconds(30);
+        _utcNow = utcNow ?? (() => DateTimeOffset.UtcNow);
+    }
+
+    public bool TryAcquire(out bool isHalfOpenProbe)
+    {
+        lock (_gate)
+        {
+            var now = _utcNow();
+            if (_openedUntil is null)
+            {
+                isHalfOpenProbe = false;
+                return true;
+            }
+
+            if (now < _openedUntil.Value || _halfOpenProbeInFlight)
+            {
+                isHalfOpenProbe = false;
+                return false;
+            }
+
+            _halfOpenProbeInFlight = true;
+            isHalfOpenProbe = true;
+            return true;
+        }
+    }
+
+    public void RecordSuccess()
+    {
+        lock (_gate)
+        {
+            _consecutiveFailures = 0;
+            _openedUntil = null;
+            _halfOpenProbeInFlight = false;
+        }
+    }
+
+    public void RecordFailure(bool wasHalfOpenProbe)
+    {
+        lock (_gate)
+        {
+            _halfOpenProbeInFlight = false;
+            _consecutiveFailures++;
+            if (wasHalfOpenProbe || _consecutiveFailures >= _failureThreshold)
+            {
+                _openedUntil = _utcNow().Add(_openDuration);
+            }
+        }
+    }
+
+    public void ReleaseProbeWithoutOutcome()
+    {
+        lock (_gate)
+        {
+            _halfOpenProbeInFlight = false;
+        }
+    }
+}
 
 /// <summary>
 /// Primary HTTP Gateway to Python FastAPI AI Service with:
@@ -35,6 +112,7 @@ public class HttpAiAdvisorService : IAiAdvisorClient
     private readonly AppDbContext? _db;
     private readonly ICustomizerService? _customizer;
     private readonly AiObservabilityStore? _observability;
+    private readonly AiServiceCircuitBreaker _circuitBreaker;
 
     [ActivatorUtilitiesConstructor]
     public HttpAiAdvisorService(
@@ -43,8 +121,9 @@ public class HttpAiAdvisorService : IAiAdvisorClient
         ILogger<HttpAiAdvisorService> logger,
         AppDbContext? db = null,
         ICustomizerService? customizer = null,
-        AiObservabilityStore? observability = null)
-        : this(httpClientFactory, fallback, logger, TimeSpan.FromSeconds(20), db, customizer, observability)
+        AiObservabilityStore? observability = null,
+        AiServiceCircuitBreaker? circuitBreaker = null)
+        : this(httpClientFactory, fallback, logger, TimeSpan.FromSeconds(20), circuitBreaker, db, customizer, observability)
     {
     }
 
@@ -53,6 +132,19 @@ public class HttpAiAdvisorService : IAiAdvisorClient
         MockAiAdvisorService fallback,
         ILogger<HttpAiAdvisorService> logger,
         TimeSpan requestTimeout,
+        AppDbContext? db,
+        ICustomizerService? customizer = null,
+        AiObservabilityStore? observability = null)
+        : this(httpClientFactory, fallback, logger, requestTimeout, null, db, customizer, observability)
+    {
+    }
+
+    public HttpAiAdvisorService(
+        IHttpClientFactory httpClientFactory,
+        MockAiAdvisorService fallback,
+        ILogger<HttpAiAdvisorService> logger,
+        TimeSpan requestTimeout,
+        AiServiceCircuitBreaker? circuitBreaker = null,
         AppDbContext? db = null,
         ICustomizerService? customizer = null,
         AiObservabilityStore? observability = null)
@@ -61,6 +153,7 @@ public class HttpAiAdvisorService : IAiAdvisorClient
         _fallback = fallback;
         _logger = logger;
         _requestTimeout = requestTimeout;
+        _circuitBreaker = circuitBreaker ?? new AiServiceCircuitBreaker();
         _db = db;
         _customizer = customizer;
         _observability = observability;
@@ -76,23 +169,45 @@ public class HttpAiAdvisorService : IAiAdvisorClient
             return await _fallback.RecommendAsync(request, ct);
         }
 
+        if (!_circuitBreaker.TryAcquire(out var isHalfOpenProbe))
+        {
+            _logger.LogInformation("AiService circuit breaker is open; serving instant fallback from DB advisor.");
+            return await _fallback.RecommendAsync(request, ct);
+        }
+
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(_requestTimeout);
 
+        var outcomeRecorded = false;
         try
         {
             using var response = await client.PostAsJsonAsync("internal/recommend-gear", request, CamelCaseJson, timeoutCts.Token);
             if (!response.IsSuccessStatusCode)
             {
-                _logger.LogWarning("AiService returned HTTP {StatusCode}; falling back to DB advisor.", (int)response.StatusCode);
+                _circuitBreaker.RecordFailure(isHalfOpenProbe);
+                outcomeRecorded = true;
+                if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                {
+                    _logger.LogError(
+                        "AiService authentication failed (HTTP {StatusCode}); check AiService:ApiKey. Falling back to DB advisor.",
+                        (int)response.StatusCode);
+                }
+                else
+                {
+                    _logger.LogWarning("AiService returned HTTP {StatusCode}; falling back to DB advisor.", (int)response.StatusCode);
+                }
                 return await _fallback.RecommendAsync(request, ct);
             }
 
             var remoteResult = await response.Content.ReadFromJsonAsync<GearRecommendResponse>(CamelCaseJson, timeoutCts.Token);
             if (remoteResult is null)
             {
+                _circuitBreaker.RecordFailure(isHalfOpenProbe);
+                outcomeRecorded = true;
                 return await _fallback.RecommendAsync(request, ct);
             }
+
+            SanitizeRemoteResponseInPlace(remoteResult);
 
             // BUG 01 FIX: Distinguish valid no_match / budget_exceeded from broken/empty remote responses
             var isValidNoMatch = remoteResult.RecommendedProducts.Count == 0 &&
@@ -101,22 +216,24 @@ public class HttpAiAdvisorService : IAiAdvisorClient
 
             if (remoteResult.RecommendedProducts.Count == 0 && !isValidNoMatch)
             {
+                _circuitBreaker.RecordFailure(isHalfOpenProbe);
+                outcomeRecorded = true;
                 _logger.LogWarning("AiService returned empty recommendations without valid no-match status; falling back to DB advisor.");
                 return await _fallback.RecommendAsync(request, ct);
             }
 
-            var returnedSlugs = remoteResult.RecommendedProducts
-                .Select(p => p.Slug)
-                .Where(s => !string.IsNullOrWhiteSpace(s))
-                .ToList();
+            // Remote responded validly, so mark circuit healthy even if DB fallback handles stale/dynamic slugs.
+            _circuitBreaker.RecordSuccess();
+            outcomeRecorded = true;
 
-            if (!isValidNoMatch && await _fallback.HasUncoveredCategoryProductsAsync(request, returnedSlugs, ct))
+            if (!isValidNoMatch && !await _fallback.ValidateActiveRemoteSlugsAsync(request, remoteResult, ct))
             {
-                _logger.LogInformation("AiService does not cover dynamic category '{CategorySlug}'; using DB advisor.", request.CategorySlug);
+                _logger.LogInformation("AiService returned stale slugs or uncovered dynamic category '{CategorySlug}'; using DB advisor.", request.CategorySlug);
                 return await _fallback.RecommendAsync(request, ct);
             }
 
             // Re-verify commercial truth (active status, live price, stock, 3D build total & compatibility) against SQL DB
+            remoteResult.IsFallback = false;
             var (hadBudgetViolation, hadCategoryViolation, hadIncompatBuild) =
                 await ReconcileRecommendationWithDbAsync(remoteResult, request, ct);
 
@@ -137,13 +254,71 @@ public class HttpAiAdvisorService : IAiAdvisorClient
         }
         catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
         {
+            _circuitBreaker.RecordFailure(isHalfOpenProbe);
+            outcomeRecorded = true;
             _logger.LogWarning(ex, "AiService timed out after {TimeoutSeconds}s; falling back to DB advisor.", _requestTimeout.TotalSeconds);
             return await _fallback.RecommendAsync(request, ct);
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or NotSupportedException)
         {
+            _circuitBreaker.RecordFailure(isHalfOpenProbe);
+            outcomeRecorded = true;
             _logger.LogWarning(ex, "AiService request failed; falling back to DB advisor.");
             return await _fallback.RecommendAsync(request, ct);
+        }
+        finally
+        {
+            if (isHalfOpenProbe && !outcomeRecorded)
+            {
+                _circuitBreaker.ReleaseProbeWithoutOutcome();
+            }
+        }
+    }
+
+    private static void SanitizeRemoteResponseInPlace(GearRecommendResponse remote)
+    {
+        remote.Source = string.IsNullOrWhiteSpace(remote.Source) ? "gearvn-ai-remote" : remote.Source.Trim();
+        remote.SummaryReason ??= string.Empty;
+
+        var seenSlugs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var cleanProducts = new List<RecommendedProductDto>();
+
+        if (remote.RecommendedProducts is not null)
+        {
+            foreach (var item in remote.RecommendedProducts)
+            {
+                if (item is null || string.IsNullOrWhiteSpace(item.Slug)) continue;
+                var slug = item.Slug.Trim();
+                if (!seenSlugs.Add(slug)) continue;
+
+                item.Slug = slug;
+                item.MatchScore = double.IsFinite(item.MatchScore)
+                    ? Math.Round(Math.Clamp(item.MatchScore, 0.0, 1.0), 2)
+                    : 0.0;
+                item.Reason ??= string.Empty;
+                cleanProducts.Add(item);
+            }
+        }
+        remote.RecommendedProducts = cleanProducts;
+
+        if (remote.SuggestedCustomBuild is not null)
+        {
+            var prodSlug = remote.SuggestedCustomBuild.ProductSlug?.Trim();
+            var codes = (remote.SuggestedCustomBuild.ComponentCodes ?? [])
+                .Where(c => !string.IsNullOrWhiteSpace(c))
+                .Select(c => c.Trim())
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
+
+            if (string.IsNullOrWhiteSpace(prodSlug) || codes.Count == 0)
+            {
+                remote.SuggestedCustomBuild = null;
+            }
+            else
+            {
+                remote.SuggestedCustomBuild.ProductSlug = prodSlug;
+                remote.SuggestedCustomBuild.ComponentCodes = codes;
+            }
         }
     }
 
@@ -174,6 +349,7 @@ public class HttpAiAdvisorService : IAiAdvisorClient
             }
 
             remote.Source = string.IsNullOrWhiteSpace(remote.Source) ? "gearvn-ai-tfidf-v1" : remote.Source;
+            remote.IsFallback = false;
             await EnrichRecommendedProductListAsync(remote.RecommendedProducts, ct);
             await EnrichRecommendedProductListAsync(remote.AlternativeProducts, ct);
             if (remote.BundleResult is not null)
@@ -218,10 +394,15 @@ public class HttpAiAdvisorService : IAiAdvisorClient
             }
 
             remote.Source = string.IsNullOrWhiteSpace(remote.Source) ? "gearvn-ai-tfidf-v1" : remote.Source;
+            remote.IsFallback = false;
 
-            // Strictly re-verify productSlug, compatibility & exact price via .NET CustomizerService
+            // Strictly enforce locked component codes + productSlug + compatibility & exact price via .NET CustomizerService
+            var requiredLocks = new HashSet<string>(
+                (request.LockedComponentCodes ?? []).Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim()),
+                StringComparer.OrdinalIgnoreCase);
+
             var hadIncompat = false;
-            if (_customizer is not null && remote.Builds.Count > 0)
+            if (remote.Builds.Count > 0)
             {
                 var verifiedBuilds = new List<AiOptimizedBuildDto>();
                 foreach (var b in remote.Builds)
@@ -231,29 +412,51 @@ public class HttpAiAdvisorService : IAiAdvisorClient
                         hadIncompat = true;
                         continue;
                     }
-                    var calc = await _customizer.CalculatePriceAsync(new CalculatePriceRequest
-                    {
-                        ProductSlug = b.ProductSlug,
-                        SelectedComponentCodes = b.ComponentCodes
-                    }, ct);
 
-                    if (!calc.Succeeded || calc.Data is null || !calc.Data.IsValid)
+                    // Tier-2 Locked Component Enforcement (BUG 10): never allow a remote build that drops any locked component
+                    var buildCodeSet = new HashSet<string>(
+                        (b.ComponentCodes ?? []).Where(c => !string.IsNullOrWhiteSpace(c)).Select(c => c.Trim()),
+                        StringComparer.OrdinalIgnoreCase);
+                    if (requiredLocks.Count > 0 && !requiredLocks.All(buildCodeSet.Contains))
                     {
                         hadIncompat = true;
                         continue;
                     }
 
-                    b.BasePrice = calc.Data.BasePrice;
-                    b.ComponentsTotal = calc.Data.ComponentsTotal;
-                    b.ConfigurationTotal = calc.Data.TotalPrice;
-                    b.Compatible = calc.Data.IsValid;
-                    b.InStock = calc.Data.IsInStock;
-                    if (request.BudgetVnd > 0)
+                    if (_customizer is not null)
                     {
-                        b.BudgetDifference = b.ConfigurationTotal - request.BudgetVnd;
-                        b.BudgetStatus = b.BudgetDifference <= 0 ? "within_budget" : "exceeded";
+                        var calc = await _customizer.CalculatePriceAsync(new CalculatePriceRequest
+                        {
+                            ProductSlug = b.ProductSlug,
+                            SelectedComponentCodes = b.ComponentCodes
+                        }, ct);
+
+                        if (!calc.Succeeded || calc.Data is null || !calc.Data.IsValid)
+                        {
+                            hadIncompat = true;
+                            continue;
+                        }
+
+                        b.BasePrice = calc.Data.BasePrice;
+                        b.ComponentsTotal = calc.Data.ComponentsTotal;
+                        b.ConfigurationTotal = calc.Data.TotalPrice;
+                        b.Compatible = calc.Data.IsValid;
+                        b.InStock = calc.Data.IsInStock;
+                        if (request.BudgetVnd > 0)
+                        {
+                            b.BudgetDifference = b.ConfigurationTotal - request.BudgetVnd;
+                            b.BudgetStatus = b.BudgetDifference <= 0 ? "within_budget" : "exceeded";
+                        }
                     }
+
                     verifiedBuilds.Add(b);
+                }
+
+                // If remote returned builds but ALL violated locks/compatibility, delegate to strict DB optimizer fallback
+                if (verifiedBuilds.Count == 0 && hadIncompat)
+                {
+                    _logger.LogWarning("AiService /internal/suggest-3d-build violated locks or compatibility for '{ProductSlug}'; delegating to DB build optimizer.", request.ProductSlug);
+                    return await _fallback.Suggest3DBuildAsync(request, ct);
                 }
 
                 remote.Builds = verifiedBuilds;
@@ -301,6 +504,7 @@ public class HttpAiAdvisorService : IAiAdvisorClient
             }
 
             remote.Source = "gearvn-ai-tfidf-v1";
+            remote.IsFallback = false;
             remote.SectionLabel = "Sản phẩm tương tự";
             await EnrichRelatedItemsWithDbAsync(remote.Items, ct);
             return remote;
@@ -338,6 +542,7 @@ public class HttpAiAdvisorService : IAiAdvisorClient
             }
 
             remote.Source = "gearvn-ai-tfidf-v1";
+            remote.IsFallback = false;
             remote.SectionLabel = "Có thể dùng cùng";
             await EnrichRelatedItemsWithDbAsync(remote.Items, ct);
             return remote;
@@ -376,6 +581,7 @@ public class HttpAiAdvisorService : IAiAdvisorClient
             }
 
             remote.Source = "gearvn-ai-tfidf-v1";
+            remote.IsFallback = false;
             await EnrichBundleWithDbAsync(remote, ct);
             _observability?.RecordConsultation("recommend-bundle", sw.Elapsed.TotalMilliseconds, true, false, remote.Bundles.Count == 0, modelVersion: remote.ModelVersion, catalogVersion: remote.CatalogVersion);
             return remote;

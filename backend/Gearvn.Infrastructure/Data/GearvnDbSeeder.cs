@@ -1,5 +1,6 @@
 using Gearvn.Core.Constants;
 using Gearvn.Core.Entities;
+using Gearvn.Core.Validation;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -11,8 +12,10 @@ public static class GearvnDbSeeder
     {
         await SeedUsersAsync(db, logger, ct);
         var categoriesBySlug = await SeedCategoriesAsync(db, logger, ct);
-        var productsBySlug = await SeedProductsAsync(db, categoriesBySlug, logger, ct);
+        await SeedProductsAsync(db, categoriesBySlug, logger, ct);
+        var productsBySlug = await db.Products.Include(p => p.Category).ToDictionaryAsync(p => p.Slug, StringComparer.OrdinalIgnoreCase, ct);
         await SeedVariantsAndImagesAsync(db, productsBySlug, logger, ct);
+        await RefreshSeededProductSearchIndexAsync(db, ct);
         await SeedCustomizerCatalogAsync(db, productsBySlug, logger, ct);
         await SeedVouchersAsync(db, logger, ct);
         var showroomsBySlug = await SeedShowroomsAsync(db, logger, ct);
@@ -360,6 +363,38 @@ public static class GearvnDbSeeder
 
         logger.LogInformation("Seed Products: +{Added} (total {Total})", added, bySlug.Count);
         return bySlug;
+    }
+
+    private static async Task RefreshSeededProductSearchIndexAsync(AppDbContext db, CancellationToken ct)
+    {
+        var products = await db.Products
+            .Include(p => p.Category)
+            .Include(p => p.Variants)
+            .ToListAsync(ct);
+
+        var changed = false;
+        foreach (var p in products)
+        {
+            var computed = VietnameseSearchNormalizer.BuildProductSearchText(
+                p.Name,
+                p.Slug,
+                p.Brand,
+                p.Category?.Name,
+                p.Category?.Slug,
+                p.ShortDesc,
+                p.SpecsJson,
+                p.Variants.Select(v => v.Sku));
+            if (!string.Equals(p.SearchNormalized, computed, StringComparison.Ordinal))
+            {
+                p.SearchNormalized = computed;
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            await db.SaveChangesAsync(ct);
+        }
     }
 
     private static async Task SeedVariantsAndImagesAsync(

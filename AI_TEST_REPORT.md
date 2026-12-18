@@ -2,17 +2,17 @@
 
 Báo cáo này chỉ ghi nhận các kết quả đã được thực thi và quan sát trực tiếp trong phiên kiểm thử hiện tại.
 
-## 1. Tổng hợp Cổng kiểm định 3 Tầng (Automated Gates)
+## 1. Tổng hợp Cổng kiểm định 3 Tầng (Automated Gates — Verified 19/12/2026)
 
 | Tầng | Lệnh thực thi | Kết quả | Chi tiết |
 |---|---|---|---|
-| Python AI Unit & Regression | `.\.venv\Scripts\python.exe -m unittest discover -s tests -v` | **PASS (17/17)** | 4 test tương thích ngược cũ + 13 test hồi quy nâng cấp ML (`BUG 01`–`08`, bảo mật fail-closed, NLP tiếng Việt, đồng bộ động, chat đa lượt, bundle, similar/complementary, eval). |
+| Python AI Unit & Regression | `.\.venv\Scripts\python.exe -m unittest discover -s tests -v` | **PASS (21/21)** | 4 test tương thích ngược cũ + 17 test hồi quy ML (`BUG 01`–`11`, bảo mật fail-closed, NLP tiếng Việt, `8K/49g` false budget trap, `incompatible_locks`, non-keyboard `soundPreference`, bundle, similar/complementary, eval). |
 | Python Offline ML Benchmark | `.\.venv\Scripts\python.exe -m app.evaluation.evaluate` | **PASS (Exit 0)** | 16 kịch bản đánh giá lặp lại được trên 4 cấu hình mô hình (bảng mục 2). |
-| ASP.NET Core Backend | `dotnet test --verbosity minimal` | **PASS (61/61)** | 56 test hiện hữu + 5 test mới trong `AiMlUpgradeTests.cs` (`0` thất bại, `0` lỗi biên dịch). |
-| Frontend TypeScript | `.\node_modules\.bin\tsc.cmd --noEmit` | **PASS (Exit 0)** | `0` lỗi kiểu dữ liệu trên toàn bộ workspace. |
-| Frontend Unit Tests | `npm.cmd test` | **PASS (7/7)** | Tất cả bộ test lõi frontend đạt 100%. |
-| Frontend ESLint | `npm.cmd run lint` | **PASS (0 errors)** | `0` lỗi ESLint trên tất cả component AI, Studio 3D, Product Detail, Admin AI Insights. |
-| Frontend Production Build | `npm.cmd run build` | **PASS (Exit 0)** | Build Next.js 16.5.0 thành công tất cả 15 route bao gồm `/admin/ai-insights`. |
+| ASP.NET Core Backend | `dotnet build -c Release --verbosity minimal` & `dotnet test --verbosity minimal` | **PASS (68/68)** | Debug & Release build 0 lỗi; `68/68` unit/integration tests PASS (`HealthController` version metadata, `HttpAiAdvisorService` lock fallback guard, `MockAiAdvisorService` `incompatible_locks` & Việt hóa lý do, Admin `[Authorize]` RBAC). |
+| Frontend TypeScript | `npx.cmd tsc --noEmit` | **PASS (Exit 0)** | `0` lỗi kiểu dữ liệu trên toàn bộ workspace. |
+| Frontend Unit Tests | `npm.cmd test` | **PASS (8/8)** | Bao gồm test mới cho Studio 3D offline solver (`buildOfflineStudioPreview`, `verifyBuildPreservesLocks`, K-65 frost lock, `incompatible_locks`, ARC-01 6M BOM budget). |
+| Frontend ESLint | `npm.cmd run lint` | **PASS (0 errors)** | `0` lỗi ESLint (`26` cảnh báo `<img>` pre-existing). |
+| Frontend Production Build | `npm.cmd run build` | **PASS (Exit 0)** | Build Next.js 16.5.0 thành công tất cả 15 route bao gồm `/admin/ai-insights` và `/studio-3d/[slug]`. |
 
 ## 2. Kết quả Đánh giá Offline ML (`app.evaluation.evaluate`, 16 kịch bản)
 
@@ -43,6 +43,13 @@ Báo cáo này chỉ ghi nhận các kết quả đã được thực thi và qu
 - **11/11 kiểm định giao diện Chrome CDP PASS**:
   - Trạng thái mở trung tính, không rò rỉ slug kỹ thuật hay điểm cosine (`hasRawLeak = false`), banner `stale criteria`, Bundle panel, Chat đa lượt, Studio 3D Preview không tự ghi đè + Apply + Undo hoàn nguyên chính xác `2.362.500 ₫`, 2 cụm sản phẩm liên quan trên trang chi tiết, Admin `/admin/ai-insights`.
   - **Console Errors**: `0` | **Uncaught Page Errors**: `0`.
+
+## 3B. Kiểm thử Hồi quy Sau Vá Lỗi Production ML (19/12/2026 — 24/24 PASS)
+
+Chạy bằng `verify_ml_prod_fix_cdp.mjs` trên stack tạm thời `:7861` ↔ `:5015` ↔ `:3005` + Chrome CDP `:9225` (đã thu dọn sạch port sau chạy):
+- **API (`10/10 PASS`)**: `/api/health` có đủ `applicationVersion`/`gitCommit`/`buildTimestamp`/`aiContractVersion="gearvn-hybrid-ml-v2.0"`; tai nghe 700k không rò enum `Study`/`Audio`/`Gaming`; `300k` trả `budget_exceeded`; chat `8K 49g dưới 1 triệu` trả `budgetVnd=1000000`; K-65 khóa `k65-case-frost` giữ nguyên ở mọi build; K-75 khóa xung đột `["case-pc","plate-brass"]` trả `status="incompatible_locks"` + `conflictingComponentCodes`; ARC-01 6M build hợp lệ bỏ qua `soundPreference` bàn phím; Similar/Complementary tách bạch.
+- **UI Online & Error Separation (`9/9 PASS`)**: AI Advisor bước tuần tự (`3. Ngân sách tối đa`) + nút `Đặt lại`; Studio 3D `K-65` khóa `k65-case-frost` + stale banner vô hiệu nút Áp dụng + Undo khớp `1.072.500 ₫`; `/products` ngắt mạng qua CDP `Fetch` chỉ hiện trạng thái lỗi + `Thử lại` (không lẫn text rỗng) và khôi phục bình thường; `/admin/ai-insights` hiển thị ghi chú telemetry `in-memory`.
+- **AI-Offline Fallback (`5/5 PASS`)**: Sau khi dừng tiến trình Python `:7861`, backend trả `isFallback=true` vẫn giữ `k65-case-frost` và summary thuần Việt; UI Advisor & Studio 3D hiển thị banner dự phòng và giữ khóa ở viewport `1440×900` lẫn `390×844` (`0px` overflow), `0` console errors, `0` page errors.
 
 ## 4. Ma trận Kiểm thử Responsive 9 Viewport
 

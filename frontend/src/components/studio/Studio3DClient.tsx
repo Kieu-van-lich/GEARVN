@@ -27,6 +27,10 @@ import {
 } from "lucide-react";
 import type { CameraPreset } from "@/components/studio/Studio3DCanvas";
 import {
+  buildOfflineStudioPreview,
+  verifyBuildPreservesLocks,
+} from "@/components/studio/offline-build-optimizer";
+import {
   evaluateConfigurationLocally,
   findOfflineCatalog,
   FLAGSHIP_STUDIO_TABS,
@@ -68,60 +72,6 @@ const Studio3DCanvas = dynamic(
     ),
   },
 );
-
-const CURATED_AI_FALLBACKS: Record<
-  string,
-  Record<string, { codes: string[]; reason: string }>
-> = {
-  "gearvn-k75-pro": {
-    thock: {
-      codes: ["case-obsidian", "plate-pc", "sw-oilking", "kc-a-chalk", "kc-m-obsidian", "kc-ac-vermilion", "k75-srv-lube"],
-      reason: "Gợi ý âm trầm (Thock): Plate Polycarbonate cùng Gateron Oil King và cân chỉnh stab thủ công tại xưởng.",
-    },
-    clack: {
-      codes: ["case-titanium", "plate-brass", "sw-panda", "kc-a-dolch", "kc-m-slate", "kc-ac-brass"],
-      reason: "Gợi ý âm đanh rõ (Clack): Vỏ Raw Titanium phối plate đồng thau CNC cùng switch Holy Panda V2.",
-    },
-    creamy: {
-      codes: ["case-ewhite", "plate-fr4", "sw-cream", "kc-a-chalk", "kc-m-navy", "kc-ac-vermilion"],
-      reason: "Gợi ý âm mượt êm (Creamy): Plate FR4 kết hợp KTT Strawberry V2 cho cảm giác nhấn cân bằng.",
-    },
-    silent: {
-      codes: ["case-cobalt", "plate-pc", "sw-silent", "kc-a-graphite", "kc-m-slate", "kc-ac-cobalt"],
-      reason: "Gợi ý êm yên tĩnh (Silent): Plate PC phối Gazzew Boba U4 giảm tối đa tiếng ồn văn phòng.",
-    },
-  },
-  "gearvn-arc-01": {
-    thock: {
-      codes: ["hp-m-raw", "hp-r-champagne", "hp-e-espresso", "hp-c-xlr"],
-      reason: "Gợi ý kiểm âm: Khung Titanium Thổi Hạt, đệm da cừu Espresso và cáp Balanced 4-Pin XLR.",
-    },
-  },
-  "gearvn-m1-pro": {
-    thock: {
-      codes: ["ms-s-titanium", "ms-w-vermilion", "ms-b-accent", "ms-f-8k"],
-      reason: "Gợi ý thi đấu 8K: Vỏ hợp kim magie 49g kết hợp Receiver 8.000 Hz và Grip Tape.",
-    },
-  },
-  "gearvn-k65-he": {
-    thock: {
-      codes: ["k65-case-stealth", "k65-plate-fr4", "k65-sw-amber", "k65-kc-carbon", "k65-ac-gold", "k65-srv-calib"],
-      reason: "Gợi ý Hall Effect trầm chắc: Switch Raptor HE cùng plate FR4 và hiệu chuẩn Rapid Trigger 0.1mm.",
-    },
-    clack: {
-      codes: ["k65-case-frost", "k65-plate-cf", "k65-sw-jade", "k65-kc-chalk", "k65-ac-cobalt", "k65-srv-calib"],
-      reason: "Gợi ý Hall Effect phản hồi nhanh: Plate Carbon Fiber kết hợp Magnetic Jade Pro.",
-    },
-    creamy: {
-      codes: ["k65-case-vermilion", "k65-plate-fr4", "k65-sw-lekker", "k65-kc-cobalt", "k65-ac-vermilion", "k65-srv-calib"],
-      reason: "Gợi ý Hall Effect lướt mượt: Lekker L45 cùng plate FR4 giảm chấn.",
-    },
-    silent: {
-      codes: ["k65-case-stealth", "k65-plate-fr4", "k65-sw-lekker", "k65-kc-carbon", "k65-ac-cobalt"],
-      reason: "Gợi ý Hall Effect gọn êm: Vỏ Stealth Carbon phối FR4 giảm vang.",
-    },
-  },
-};
 
 const VARIANT_TO_STUDIO_CODES: Record<string, Record<string, string[]>> = {
   "gearvn-k75-pro": {
@@ -354,8 +304,13 @@ export function Studio3DClient({ slug }: { slug: string }) {
   });
   const [lockedCodes, setLockedCodes] = useState<string[]>([]);
   const [aiBuildResponse, setAiBuildResponse] = useState<AiSuggest3DBuildResponse | null>(null);
+  const [lastAiPreviewKey, setLastAiPreviewKey] = useState<string>("");
   const [selectedAiBuildIdx, setSelectedAiBuildIdx] = useState<number>(0);
-  const [previousCodesBeforeAi, setPreviousCodesBeforeAi] = useState<string[] | null>(null);
+  const [previousAiSnapshot, setPreviousAiSnapshot] = useState<{
+    codes: string[];
+    locked: string[];
+    engraving: string;
+  } | null>(null);
 
   const [isSaving, setIsSaving] = useState(false);
   const [isAddingCart, setIsAddingCart] = useState(false);
@@ -391,8 +346,9 @@ export function Studio3DClient({ slug }: { slug: string }) {
       setStatusNotice(null);
       setAiMessage(null);
       setAiBuildResponse(null);
+      setLastAiPreviewKey("");
       setSelectedAiBuildIdx(0);
-      setPreviousCodesBeforeAi(null);
+      setPreviousAiSnapshot(null);
       setLockedCodes([]);
       setServerPricing(null);
       setOpenStepIndex(0);
@@ -703,6 +659,22 @@ export function Studio3DClient({ slug }: { slug: string }) {
     });
   }, []);
 
+  const currentAiPreviewKey = useMemo(
+    () =>
+      JSON.stringify({
+        slug: catalog?.productSlug ?? "",
+        aiMode,
+        aiTonePref: isKeyboard ? aiTonePref : "",
+        aiBudgetVnd,
+        lockedCodes: [...lockedCodes].map((c) => c.toLowerCase()).sort(),
+      }),
+    [aiBudgetVnd, aiMode, aiTonePref, catalog?.productSlug, isKeyboard, lockedCodes],
+  );
+
+  const isAiPreviewStale = Boolean(
+    aiBuildResponse && lastAiPreviewKey && lastAiPreviewKey !== currentAiPreviewKey,
+  );
+
   const handleAiSuggestBuild = useCallback(async () => {
     if (!catalog) return;
     aiAbortRef.current?.abort();
@@ -712,6 +684,8 @@ export function Studio3DClient({ slug }: { slug: string }) {
     setIsAiLoading(true);
     setStatusNotice(null);
     setAiMessage(null);
+
+    const requestKey = currentAiPreviewKey;
 
     try {
       const categorySlug =
@@ -741,91 +715,94 @@ export function Studio3DClient({ slug }: { slug: string }) {
 
       if (controller.signal.aborted) return;
 
+      // Final Tier-3 client-side lock check (BUG 10): NEVER surface a remote build that drops any locked component
+      if (res.builds && res.builds.length > 0 && lockedCodes.length > 0) {
+        const verifiedBuilds = res.builds.filter((b) =>
+          verifyBuildPreservesLocks(catalog, b.componentCodes, lockedCodes).ok,
+        );
+        if (verifiedBuilds.length === 0) {
+          const localSafe = buildOfflineStudioPreview(catalog, {
+            budgetVnd: aiBudgetVnd,
+            optimizationMode: aiMode,
+            soundPreference: isKeyboard ? aiTonePref : null,
+            selectedCodes,
+            lockedCodes,
+            currentTotalPrice: effectivePricing.totalPrice,
+          });
+          setAiBuildResponse(localSafe);
+          setLastAiPreviewKey(requestKey);
+          setSelectedAiBuildIdx(0);
+          setAiMessage(localSafe.summaryReason);
+          return;
+        }
+        res.builds = verifiedBuilds;
+        res.recommendedBuild = verifiedBuilds[0];
+      }
+
       setAiBuildResponse(res);
+      setLastAiPreviewKey(requestKey);
       setSelectedAiBuildIdx(0);
       setAiMessage(
         res.summaryReason ||
           (res.builds.length > 0
             ? "Đã tạo phương án phối linh kiện. Xem trước thay đổi và bấm Áp dụng khi ưng ý."
-            : "Không tìm thấy cấu hình phù hợp trong ngân sách này."),
+            : "Không tìm thấy cấu hình phù hợp với tiêu chí hiện tại."),
       );
     } catch (err) {
       if (err instanceof DOMException && err.name === "AbortError") return;
-      const catalogFallbacks = CURATED_AI_FALLBACKS[catalog.productSlug];
-      const preset =
-        catalogFallbacks?.[aiTonePref] ??
-        catalogFallbacks?.thock ??
-        Object.values(catalogFallbacks || {})[0];
-      if (preset) {
-        const merged = mergeCodesWithDefaults(catalog, preset.codes);
-        const evalLocal = evaluateConfigurationLocally(catalog, merged);
-        if (aiBudgetVnd > 0 && evalLocal.totalPrice > aiBudgetVnd) {
-          setAiBuildResponse({
-            source: "studio-offline-preview",
-            status: "budget_exceeded",
-            productSlug: catalog.productSlug,
-            productName: catalog.productName,
-            compatible: true,
-            summaryReason: `Cấu hình tối thiểu cho ${catalog.productName} từ ${formatVnd(catalog.basePrice)}. Vui lòng tăng ngân sách để AI tối ưu linh kiện.`,
-            builds: [],
-            minRequiredBudget: catalog.basePrice,
-          });
-          setAiMessage(
-            `Ngân sách ${formatVnd(aiBudgetVnd)} chưa đủ cho cấu hình này. Mức khởi điểm của ${catalog.productName} là ${formatVnd(catalog.basePrice)}.`,
-          );
-        } else {
-          const fallbackBuild: AiOptimizedBuildDto = {
-            tier: "recommended",
-            label: "Đề xuất tiêu chuẩn",
-            productSlug: catalog.productSlug,
-            componentCodes: merged,
-            changedComponentCodes: merged.filter(
-              (c) => !selectedCodes.some((s) => s.toLowerCase() === c.toLowerCase()),
-            ),
-            basePrice: evalLocal.basePrice,
-            componentsTotal: evalLocal.componentsTotal,
-            configurationTotal: evalLocal.totalPrice,
-            priceDeltaFromCurrent: evalLocal.totalPrice - effectivePricing.totalPrice,
-            budgetStatus: "within_budget",
-            budgetDifference: Math.max(0, aiBudgetVnd - evalLocal.totalPrice),
-            compatible: evalLocal.isValid,
-            inStock: evalLocal.isInStock,
-            reasons: [preset.reason],
-            tradeoffs: [],
-            bomItems: evalLocal.bomItems.map((b) => ({
-              groupKey: b.groupKey,
-              groupLabel: b.groupLabel,
-              componentCode: b.componentCode,
-              componentName: b.componentName,
-              priceDelta: b.priceDelta,
-              stockQty: b.stockQty,
-              soundProfile: b.soundProfile ?? null,
-            })),
-          };
-          setAiBuildResponse({
-            source: "studio-offline-preview",
-            status: "ok",
-            productSlug: catalog.productSlug,
-            productName: catalog.productName,
-            compatible: evalLocal.isValid,
-            summaryReason: preset.reason,
-            recommendedBuild: fallbackBuild,
-            builds: [fallbackBuild],
-          });
-          setSelectedAiBuildIdx(0);
-          setAiMessage(preset.reason);
-        }
-      }
+      const offlinePreview = buildOfflineStudioPreview(catalog, {
+        budgetVnd: aiBudgetVnd,
+        optimizationMode: aiMode,
+        soundPreference: isKeyboard ? aiTonePref : null,
+        selectedCodes,
+        lockedCodes,
+        currentTotalPrice: effectivePricing.totalPrice,
+      });
+      setAiBuildResponse(offlinePreview);
+      setLastAiPreviewKey(requestKey);
+      setSelectedAiBuildIdx(0);
+      setAiMessage(offlinePreview.summaryReason);
     } finally {
       if (!controller.signal.aborted) setIsAiLoading(false);
     }
-  }, [aiBudgetVnd, aiMode, aiTonePref, catalog, effectivePricing.totalPrice, isKeyboard, lockedCodes, selectedCodes]);
+  }, [
+    aiBudgetVnd,
+    aiMode,
+    aiTonePref,
+    catalog,
+    currentAiPreviewKey,
+    effectivePricing.totalPrice,
+    isKeyboard,
+    lockedCodes,
+    selectedCodes,
+  ]);
 
   const handleApplyAiBuild = useCallback(
     (build: AiOptimizedBuildDto) => {
-      if (!catalog || !build.compatible) return;
-      setPreviousCodesBeforeAi([...selectedCodes]);
+      if (!catalog || !build.compatible || isAiPreviewStale) return;
+      if (build.productSlug.toLowerCase() !== catalog.productSlug.toLowerCase()) {
+        setStatusNotice({
+          type: "error",
+          text: "Phương án không khớp sản phẩm hiện tại. Vui lòng tính lại gợi ý AI.",
+        });
+        return;
+      }
+
       const merged = mergeCodesWithDefaults(catalog, build.componentCodes);
+      const lockCheck = verifyBuildPreservesLocks(catalog, merged, lockedCodes);
+      if (!lockCheck.ok) {
+        setStatusNotice({
+          type: "error",
+          text: lockCheck.reason || "Phương án không giữ nguyên linh kiện đã khóa.",
+        });
+        return;
+      }
+
+      setPreviousAiSnapshot({
+        codes: [...selectedCodes],
+        locked: [...lockedCodes],
+        engraving: engravingText,
+      });
       setSelectedCodes(merged);
       setSavedShareCode(null);
       setSavedConfigId(null);
@@ -842,21 +819,31 @@ export function Studio3DClient({ slug }: { slug: string }) {
         signalType: "studio_build_apply",
       });
     },
-    [aiBuildResponse?.catalogVersion, aiBuildResponse?.modelVersion, catalog, selectedCodes],
+    [
+      aiBuildResponse?.catalogVersion,
+      aiBuildResponse?.modelVersion,
+      catalog,
+      engravingText,
+      isAiPreviewStale,
+      lockedCodes,
+      selectedCodes,
+    ],
   );
 
   const handleUndoAiBuild = useCallback(() => {
-    if (!previousCodesBeforeAi) return;
-    setSelectedCodes(previousCodesBeforeAi);
-    setPreviousCodesBeforeAi(null);
+    if (!previousAiSnapshot) return;
+    setSelectedCodes(previousAiSnapshot.codes);
+    setLockedCodes(previousAiSnapshot.locked);
+    setEngravingText(previousAiSnapshot.engraving);
+    setPreviousAiSnapshot(null);
     setSavedShareCode(null);
     setSavedConfigId(null);
     dirtyAfterSaveRef.current = true;
     setStatusNotice({
       type: "info",
-      text: "Đã hoàn tác về cấu hình trước khi áp dụng gợi ý AI.",
+      text: "Đã hoàn tác chính xác cấu hình, màu sắc, tổng giá và trạng thái khóa trước khi áp dụng AI.",
     });
-  }, [previousCodesBeforeAi]);
+  }, [previousAiSnapshot]);
 
   const saveConfigurationToServer = useCallback(async (): Promise<SavedConfigurationDto | null> => {
     if (!catalog) return null;
@@ -1269,7 +1256,7 @@ export function Studio3DClient({ slug }: { slug: string }) {
                     <Cpu className="h-3.5 w-3.5 text-[#F05A3E]" />
                     <span>Tối ưu cấu hình bằng AI</span>
                   </span>
-                  {previousCodesBeforeAi && (
+                  {previousAiSnapshot && (
                     <button
                       type="button"
                       data-testid="studio-ai-undo-btn"
@@ -1437,20 +1424,61 @@ export function Studio3DClient({ slug }: { slug: string }) {
                   </button>
                 </div>
 
+                {(aiBuildResponse.isFallback ||
+                  aiBuildResponse.source === "mock-rule-v1" ||
+                  aiBuildResponse.source === "studio-offline-preview") && (
+                  <div
+                    data-testid="studio-ai-fallback-notice"
+                    className="mt-2.5 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-2 text-[11px] text-[#B1B1B8]"
+                  >
+                    Hệ thống đang sử dụng gợi ý dự phòng dựa trên thông tin linh kiện hiện có.
+                  </div>
+                )}
+
+                {isAiPreviewStale && (
+                  <div
+                    data-testid="studio-ai-stale-banner"
+                    className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-[11px] text-amber-200"
+                  >
+                    <span>
+                      Bạn vừa thay đổi khóa linh kiện hoặc tiêu chí — vui lòng tính lại trước khi áp dụng.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleAiSuggestBuild()}
+                      className="rounded-lg bg-[#C7381E] px-2.5 py-1 font-semibold text-white hover:bg-[#AE2E17]"
+                    >
+                      Tính lại ngay
+                    </button>
+                  </div>
+                )}
+
                 {!activeAiBuild ? (
                   <div className="mt-3 rounded-xl border border-amber-400/35 bg-amber-500/12 p-3 text-amber-200">
                     <p className="font-semibold">
-                      Chưa tìm thấy tổ hợp tương thích trong ngân sách {formatVnd(aiBudgetVnd)}.
+                      {aiBuildResponse.status === "incompatible_locks"
+                        ? "Các linh kiện đang khóa không thể ghép tương thích."
+                        : `Chưa tìm thấy tổ hợp tương thích trong ngân sách ${formatVnd(aiBudgetVnd)}.`}
                     </p>
-                    {aiBuildResponse.minRequiredBudget && (
-                      <button
-                        type="button"
-                        onClick={() => setAiBudgetVnd(aiBuildResponse.minRequiredBudget!)}
-                        className="mt-2 rounded-lg border border-amber-300/40 bg-black/25 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-black/40"
-                      >
-                        Đặt ngân sách tối thiểu {formatVnd(aiBuildResponse.minRequiredBudget)}
-                      </button>
-                    )}
+                    {aiBuildResponse.conflictingComponentCodes &&
+                      aiBuildResponse.conflictingComponentCodes.length > 0 && (
+                        <p className="mt-1 text-[11px] text-amber-100/90">
+                          Linh kiện liên quan:{" "}
+                          {aiBuildResponse.conflictingComponentCodes
+                            .map((c) => optionNameByCode[c.toLowerCase()]?.name || c)
+                            .join(" · ")}
+                        </p>
+                      )}
+                    {aiBuildResponse.status !== "incompatible_locks" &&
+                      aiBuildResponse.minRequiredBudget && (
+                        <button
+                          type="button"
+                          onClick={() => setAiBudgetVnd(aiBuildResponse.minRequiredBudget!)}
+                          className="mt-2 rounded-lg border border-amber-300/40 bg-black/25 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-black/40"
+                        >
+                          Đặt ngân sách tối thiểu {formatVnd(aiBuildResponse.minRequiredBudget)}
+                        </button>
+                      )}
                   </div>
                 ) : (
                   <div className="mt-3 space-y-3">
@@ -1562,14 +1590,14 @@ export function Studio3DClient({ slug }: { slug: string }) {
                       <button
                         type="button"
                         data-testid="studio-ai-apply-btn"
-                        disabled={!activeAiBuild.compatible}
+                        disabled={!activeAiBuild.compatible || isAiPreviewStale}
                         onClick={() => handleApplyAiBuild(activeAiBuild)}
                         className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#C7381E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#AE2E17] disabled:opacity-45"
                       >
                         <Check className="h-4 w-4" />
                         <span>Áp dụng cấu hình này</span>
                       </button>
-                      {previousCodesBeforeAi && (
+                      {previousAiSnapshot && (
                         <button
                           type="button"
                           data-testid="studio-ai-undo-preview-btn"

@@ -66,11 +66,21 @@ public class MockAiAdvisorService : IAiAdvisorClient
         }
 
         var catSlug = request.CategorySlug.Trim().ToLowerInvariant();
-        var categoryProducts = await _db.Products
-            .AsNoTracking()
-            .Where(p => p.Status == ActiveStatus && p.Category.Slug.ToLower() == catSlug)
-            .Include(p => p.Variants)
-            .ToListAsync(ct);
+        var isRelational = _db.Database.IsRelational();
+        var categoryProducts = isRelational
+            ? await _db.Products
+                .AsNoTracking()
+                .Where(p => p.Status == ActiveStatus && p.Category.Slug == catSlug)
+                .Include(p => p.Variants)
+                .ToListAsync(ct)
+            : (await _db.Products
+                .AsNoTracking()
+                .Include(p => p.Category)
+                .Include(p => p.Variants)
+                .Where(p => p.Status == ActiveStatus)
+                .ToListAsync(ct))
+                .Where(p => string.Equals(p.Category.Slug, catSlug, StringComparison.OrdinalIgnoreCase))
+                .ToList();
 
         if (categoryProducts.Count == 0)
         {
@@ -85,6 +95,53 @@ public class MockAiAdvisorService : IAiAdvisorClient
         }
 
         return request.BudgetVnd <= 0 || categoryProducts.Any(p => GetEffectiveSellingPrice(p) <= request.BudgetVnd);
+    }
+
+    /// <summary>
+    /// Filters out inactive/deleted slugs from remote recommendations and returns false if no active
+    /// recommendations remain (or if a dynamic DB category isn't covered), signaling fallback to MockAiAdvisorService.
+    /// </summary>
+    public async Task<bool> ValidateActiveRemoteSlugsAsync(
+        GearRecommendRequest request,
+        GearRecommendResponse remote,
+        CancellationToken ct = default)
+    {
+        var returnedSlugs = remote.RecommendedProducts
+            .Select(p => p.Slug)
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        if (returnedSlugs.Count == 0)
+        {
+            return false;
+        }
+
+        var isRelational = _db.Database.IsRelational();
+        var returnedSet = new HashSet<string>(returnedSlugs, StringComparer.OrdinalIgnoreCase);
+        var activeSlugs = isRelational
+            ? await _db.Products
+                .AsNoTracking()
+                .Where(p => p.Status == ActiveStatus && returnedSlugs.Contains(p.Slug))
+                .Select(p => p.Slug)
+                .ToListAsync(ct)
+            : (await _db.Products
+                .AsNoTracking()
+                .Where(p => p.Status == ActiveStatus)
+                .Select(p => p.Slug)
+                .ToListAsync(ct))
+                .Where(s => returnedSet.Contains(s))
+                .ToList();
+
+        var activeSet = new HashSet<string>(activeSlugs, StringComparer.OrdinalIgnoreCase);
+        remote.RecommendedProducts.RemoveAll(p => !activeSet.Contains(p.Slug));
+        if (remote.RecommendedProducts.Count == 0)
+        {
+            return false;
+        }
+
+        var remainingSlugs = remote.RecommendedProducts.Select(p => p.Slug).ToList();
+        return !await HasUncoveredCategoryProductsAsync(request, remainingSlugs, ct);
     }
 
     public async Task<GearRecommendResponse> RecommendAsync(GearRecommendRequest request, CancellationToken ct = default)
@@ -102,6 +159,7 @@ public class MockAiAdvisorService : IAiAdvisorClient
                 Source = AdvisorSource,
                 ModelVersion = FallbackModelVersion,
                 CatalogVersion = catalogVer,
+                IsFallback = true,
                 ResultStatus = "no_match",
                 SummaryReason = "Hiện chưa có sản phẩm đang mở bán phù hợp trong hệ thống."
             };
@@ -135,6 +193,7 @@ public class MockAiAdvisorService : IAiAdvisorClient
                 Source = AdvisorSource,
                 ModelVersion = FallbackModelVersion,
                 CatalogVersion = catalogVer,
+                IsFallback = true,
                 ResultStatus = "no_match",
                 SummaryReason = "Hiện chưa có sản phẩm đang mở bán thuộc danh mục bạn đã chọn.",
                 SuggestedAdjustments = ["Chọn danh mục khác hoặc xem toàn bộ sản phẩm đang mở bán."]
@@ -159,7 +218,7 @@ public class MockAiAdvisorService : IAiAdvisorClient
             overBudgetPool = [];
         }
 
-        var normalizedGenres = request.GameGenres
+        var normalizedGenres = (request.GameGenres ?? [])
             .Where(g => !string.IsNullOrWhiteSpace(g))
             .Select(g => g.Trim().ToLowerInvariant())
             .ToList();
@@ -192,6 +251,7 @@ public class MockAiAdvisorService : IAiAdvisorClient
                 Source = AdvisorSource,
                 ModelVersion = FallbackModelVersion,
                 CatalogVersion = catalogVer,
+                IsFallback = true,
                 ResultStatus = "budget_exceeded",
                 SummaryReason = $"Chưa có mẫu {catName} nào trong mức {request.BudgetVnd:N0} ₫. Mức giá thấp nhất hiện có cho {catName} là {minCatPrice:N0} ₫.",
                 RecommendedProducts = [],
@@ -237,7 +297,7 @@ public class MockAiAdvisorService : IAiAdvisorClient
             var buildRes = BuildOptimizedBuildsForProduct(topProd, new AiSuggest3DBuildRequest
             {
                 ProductSlug = topProd.Slug,
-                GameGenres = request.GameGenres,
+                GameGenres = request.GameGenres ?? [],
                 GripStyle = effectiveGrip,
                 SoundPreference = effectiveSound,
                 BudgetVnd = request.BudgetVnd,
@@ -274,6 +334,7 @@ public class MockAiAdvisorService : IAiAdvisorClient
             Source = AdvisorSource,
             ModelVersion = FallbackModelVersion,
             CatalogVersion = catalogVer,
+            IsFallback = true,
             ResultStatus = "ok",
             SummaryReason = BuildSummaryReason(normCat is not null ? topScored[0].Product.Category.Name : null, request, effectiveGrip, effectiveSound, topRecommendations.Count),
             RecommendedProducts = topRecommendations,
@@ -348,6 +409,7 @@ public class MockAiAdvisorService : IAiAdvisorClient
             Source = AdvisorSource,
             ModelVersion = FallbackModelVersion,
             CatalogVersion = rec.CatalogVersion,
+            IsFallback = true,
             RecommendationId = rec.RecommendationId,
             Intent = "recommend_product",
             ResultStatus = rec.ResultStatus,
@@ -364,14 +426,18 @@ public class MockAiAdvisorService : IAiAdvisorClient
     {
         var sw = Stopwatch.StartNew();
         var slug = request.ProductSlug?.Trim().ToLowerInvariant() ?? string.Empty;
+        var isRelational = _db.Database.IsRelational();
 
-        var product = await _db.Products
+        var baseQuery = _db.Products
             .AsNoTracking()
-            .Where(p => p.Status == ActiveStatus && p.Slug.ToLower() == slug)
+            .Where(p => p.Status == ActiveStatus)
             .Include(p => p.Category)
             .Include(p => p.CustomComponentGroups)
-                .ThenInclude(g => g.Components)
-            .FirstOrDefaultAsync(ct);
+                .ThenInclude(g => g.Components.Where(c => c.IsActive));
+
+        var product = isRelational
+            ? await baseQuery.AsSplitQuery().FirstOrDefaultAsync(p => p.Slug == slug, ct)
+            : (await baseQuery.ToListAsync(ct)).FirstOrDefault(p => string.Equals(p.Slug, slug, StringComparison.OrdinalIgnoreCase));
 
         if (product is null || !HasActiveCustomizerComponents(product))
         {
@@ -379,6 +445,7 @@ public class MockAiAdvisorService : IAiAdvisorClient
             {
                 Source = AdvisorSource,
                 ModelVersion = FallbackModelVersion,
+                IsFallback = true,
                 Status = "unsupported",
                 ProductSlug = slug,
                 ProductName = product?.Name,
@@ -390,6 +457,7 @@ public class MockAiAdvisorService : IAiAdvisorClient
         }
 
         var result = BuildOptimizedBuildsForProduct(product, request);
+        result.IsFallback = true;
         _observability?.RecordConsultation("suggest-3d-build", sw.Elapsed.TotalMilliseconds, true, true, result.RecommendedBuild is null, modelVersion: FallbackModelVersion);
         return result;
     }
@@ -410,6 +478,7 @@ public class MockAiAdvisorService : IAiAdvisorClient
             {
                 Source = AdvisorSource,
                 ModelVersion = FallbackModelVersion,
+                IsFallback = true,
                 BaseProductSlug = slug,
                 SectionLabel = "Sản phẩm tương tự"
             };
@@ -429,6 +498,7 @@ public class MockAiAdvisorService : IAiAdvisorClient
             Source = AdvisorSource,
             ModelVersion = FallbackModelVersion,
             CatalogVersion = $"db-live-{active.Count}",
+            IsFallback = true,
             BaseProductSlug = slug,
             SectionLabel = "Sản phẩm tương tự",
             Items = items
@@ -448,6 +518,7 @@ public class MockAiAdvisorService : IAiAdvisorClient
             {
                 Source = AdvisorSource,
                 ModelVersion = FallbackModelVersion,
+                IsFallback = true,
                 BaseProductSlug = slug,
                 SectionLabel = "Có thể dùng cùng"
             };
@@ -481,6 +552,7 @@ public class MockAiAdvisorService : IAiAdvisorClient
             Source = AdvisorSource,
             ModelVersion = FallbackModelVersion,
             CatalogVersion = $"db-live-{active.Count}",
+            IsFallback = true,
             BaseProductSlug = slug,
             SectionLabel = "Có thể dùng cùng",
             Items = results
@@ -508,17 +580,20 @@ public class MockAiAdvisorService : IAiAdvisorClient
         {
             var catProducts = active
                 .Where(p => string.Equals(p.Category.Slug, cat, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            var inStockProducts = catProducts.Where(p => GetTotalStock(p) > 0).ToList();
+            var availableProducts = (inStockProducts.Count > 0 ? inStockProducts : catProducts)
                 .OrderBy(GetEffectiveSellingPrice)
                 .ToList();
 
-            if (catProducts.Count == 0)
+            if (availableProducts.Count == 0)
             {
                 missing.Add(cat);
                 continue;
             }
 
-            var lockedHere = catProducts.Where(p => lockedSet.Contains(p.Slug)).ToList();
-            var pool = lockedHere.Count > 0 ? lockedHere : catProducts;
+            var lockedHere = availableProducts.Where(p => lockedSet.Contains(p.Slug)).ToList();
+            var pool = lockedHere.Count > 0 ? lockedHere : availableProducts;
             pools.Add((cat, pool));
             minRequired += GetEffectiveSellingPrice(pool[0]);
         }
@@ -529,6 +604,7 @@ public class MockAiAdvisorService : IAiAdvisorClient
             {
                 Source = AdvisorSource,
                 ModelVersion = FallbackModelVersion,
+                IsFallback = true,
                 Status = "missing_category",
                 TotalBudgetVnd = request.TotalBudgetVnd,
                 MinRequiredBudget = pools.Count > 0 ? minRequired : null,
@@ -544,6 +620,7 @@ public class MockAiAdvisorService : IAiAdvisorClient
             {
                 Source = AdvisorSource,
                 ModelVersion = FallbackModelVersion,
+                IsFallback = true,
                 Status = "insufficient_budget",
                 TotalBudgetVnd = request.TotalBudgetVnd,
                 MinRequiredBudget = minRequired,
@@ -655,6 +732,7 @@ public class MockAiAdvisorService : IAiAdvisorClient
             Source = AdvisorSource,
             ModelVersion = FallbackModelVersion,
             CatalogVersion = $"db-live-{active.Count}",
+            IsFallback = true,
             Status = bundles.Count > 0 ? "ok" : "no_match",
             TotalBudgetVnd = request.TotalBudgetVnd,
             MinRequiredBudget = minRequired,
@@ -696,16 +774,21 @@ public class MockAiAdvisorService : IAiAdvisorClient
     // Helpers: Pricing, Compatibility, Scoring, 3D Build Optimization
     // -------------------------------------------------------------------------
 
-    private Task<List<Product>> LoadActiveProductsWithGraphAsync(CancellationToken ct) =>
-        _db.Products
+    private Task<List<Product>> LoadActiveProductsWithGraphAsync(CancellationToken ct)
+    {
+        var query = _db.Products
             .AsNoTracking()
             .Where(p => p.Status == ActiveStatus && p.Category.IsActive)
             .Include(p => p.Category)
-            .Include(p => p.Variants)
+            .Include(p => p.Variants.Where(v => v.IsActive))
             .Include(p => p.Images)
             .Include(p => p.CustomComponentGroups)
-                .ThenInclude(g => g.Components)
-            .ToListAsync(ct);
+                .ThenInclude(g => g.Components.Where(c => c.IsActive));
+
+        return _db.Database.IsRelational()
+            ? query.AsSplitQuery().ToListAsync(ct)
+            : query.ToListAsync(ct);
+    }
 
     internal static long GetEffectiveSellingPrice(Product product)
     {
@@ -1013,16 +1096,37 @@ public class MockAiAdvisorService : IAiAdvisorClient
                     SummaryReason = $"Linh kiện đã khóa '{raw}' không thuộc sản phẩm {product.Name}."
                 };
             }
-            if (IsIncompatibleBidirectional(pair.Comp.Code, lockedCodes, incompat))
+            if (lockedByGroup.TryGetValue(pair.Group.GroupKey, out var existingLocked) &&
+                !string.Equals(existingLocked.Code, pair.Comp.Code, StringComparison.OrdinalIgnoreCase))
             {
                 return new AiSuggest3DBuildResponse
                 {
                     Source = AdvisorSource,
                     ModelVersion = FallbackModelVersion,
-                    Status = "incompatible_locked",
+                    IsFallback = true,
+                    Status = "incompatible_locks",
                     ProductSlug = product.Slug,
                     ProductName = product.Name,
                     Compatible = false,
+                    ConflictingComponentCodes = [existingLocked.Code, pair.Comp.Code],
+                    SummaryReason = $"Bạn đang khóa 2 linh kiện trong cùng nhóm '{pair.Group.Label}': '{existingLocked.Name}' và '{pair.Comp.Name}'."
+                };
+            }
+            if (IsIncompatibleBidirectional(pair.Comp.Code, lockedCodes, incompat))
+            {
+                var conflictCodes = incompat.TryGetValue(pair.Comp.Code, out var set)
+                    ? set.Where(lockedCodes.Contains).Append(pair.Comp.Code).ToList()
+                    : [pair.Comp.Code];
+                return new AiSuggest3DBuildResponse
+                {
+                    Source = AdvisorSource,
+                    ModelVersion = FallbackModelVersion,
+                    IsFallback = true,
+                    Status = "incompatible_locks",
+                    ProductSlug = product.Slug,
+                    ProductName = product.Name,
+                    Compatible = false,
+                    ConflictingComponentCodes = conflictCodes,
                     SummaryReason = $"Linh kiện khóa '{pair.Comp.Name}' xung đột với một linh kiện khóa khác."
                 };
             }
@@ -1128,9 +1232,11 @@ public class MockAiAdvisorService : IAiAdvisorClient
             (0.0, product.BasePrice, [])
         };
 
-        var isFps = request.GameGenres.Any(g => g.Equals("fps", StringComparison.OrdinalIgnoreCase) || g.Equals("valorant", StringComparison.OrdinalIgnoreCase));
-        var soundPref = request.SoundPreference?.Trim();
-        var currentSet = new HashSet<string>(request.SelectedComponentCodes, StringComparer.OrdinalIgnoreCase);
+        var isKeyboard = string.Equals(product.Category?.Slug, "ban-phim-co", StringComparison.OrdinalIgnoreCase)
+            || product.Model3DType.Contains("KEYBOARD", StringComparison.OrdinalIgnoreCase);
+        var isFps = (request.GameGenres ?? []).Any(g => g.Equals("fps", StringComparison.OrdinalIgnoreCase) || g.Equals("valorant", StringComparison.OrdinalIgnoreCase));
+        var soundPref = isKeyboard ? request.SoundPreference?.Trim() : null;
+        var currentSet = new HashSet<string>(request.SelectedComponentCodes ?? [], StringComparer.OrdinalIgnoreCase);
 
         for (var idx = 0; idx < groupPools.Count; idx++)
         {
@@ -1168,7 +1274,7 @@ public class MockAiAdvisorService : IAiAdvisorClient
             beam = nextBeam
                 .OrderByDescending(x => Math.Round(x.Score, 6))
                 .ThenBy(x => x.Total)
-                .Take(32)
+                .Take(128)
                 .ToList();
         }
 
@@ -1235,13 +1341,65 @@ public class MockAiAdvisorService : IAiAdvisorClient
     internal static bool IsIncompatibleBidirectional(string code, HashSet<string> selectedCodes, Dictionary<string, HashSet<string>> map) =>
         map.TryGetValue(code, out var conflicts) && conflicts.Overlaps(selectedCodes);
 
+    private static readonly Dictionary<string, string> GenreViLabels = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["fps"] = "chơi game FPS",
+        ["valorant"] = "Valorant / FPS",
+        ["cs2"] = "CS2 / FPS",
+        ["apex"] = "Apex / FPS",
+        ["esports"] = "thi đấu Esports",
+        ["moba"] = "chơi game MOBA",
+        ["rpg"] = "game RPG",
+        ["work"] = "làm việc & lập trình",
+        ["office"] = "văn phòng",
+        ["code"] = "lập trình",
+        ["programming"] = "lập trình",
+        ["study"] = "học online & họp",
+        ["audio"] = "kiểm âm / thu âm",
+        ["studio"] = "phòng thu / Studio",
+        ["music"] = "nghe nhạc Hi-Fi",
+        ["hifi"] = "nghe nhạc Hi-Fi",
+        ["livestream"] = "livestream",
+        ["creative"] = "sáng tạo nội dung"
+    };
+
+    private static readonly Dictionary<string, string> GripViLabels = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["palm"] = "ôm trọn lòng bàn tay (Palm)",
+        ["claw"] = "co ngón linh hoạt (Claw)",
+        ["fingertip"] = "chạm đầu ngón (Fingertip)"
+    };
+
+    private static readonly Dictionary<string, string> SoundViLabels = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["thock"] = "âm trầm ấm (Thock)",
+        ["clack"] = "âm đanh rõ (Clack)",
+        ["creamy"] = "âm mượt tròn (Creamy)",
+        ["silent"] = "gõ êm yên tĩnh (Silent)"
+    };
+
     private static string BuildSummaryReason(string? categoryName, GearRecommendRequest request, string? effectiveGrip, string? effectiveSound, int resultCount)
     {
         var criteria = new List<string>();
-        if (!string.IsNullOrWhiteSpace(categoryName)) criteria.Add(categoryName);
-        if (request.GameGenres.Count > 0) criteria.Add($"nhu cầu {string.Join(", ", request.GameGenres)}");
-        if (!string.IsNullOrWhiteSpace(effectiveGrip)) criteria.Add($"kiểu cầm {effectiveGrip}");
-        if (!string.IsNullOrWhiteSpace(effectiveSound)) criteria.Add($"chất âm {effectiveSound}");
+        if (!string.IsNullOrWhiteSpace(categoryName)) criteria.Add($"danh mục {categoryName}");
+        if ((request.GameGenres?.Count ?? 0) > 0)
+        {
+            var viGenres = request.GameGenres!
+                .Where(g => !string.IsNullOrWhiteSpace(g))
+                .Select(g => GenreViLabels.TryGetValue(g.Trim(), out var lbl) ? lbl : g.Trim())
+                .Distinct();
+            criteria.Add($"nhu cầu {string.Join(", ", viGenres)}");
+        }
+        if (!string.IsNullOrWhiteSpace(effectiveGrip))
+        {
+            var gLbl = GripViLabels.TryGetValue(effectiveGrip.Trim(), out var lbl) ? lbl : effectiveGrip.Trim();
+            criteria.Add($"kiểu cầm {gLbl}");
+        }
+        if (!string.IsNullOrWhiteSpace(effectiveSound))
+        {
+            var sLbl = SoundViLabels.TryGetValue(effectiveSound.Trim(), out var lbl) ? lbl : effectiveSound.Trim();
+            criteria.Add($"chất âm {sLbl}");
+        }
         if (request.BudgetVnd > 0) criteria.Add($"ngân sách tối đa {request.BudgetVnd:N0} ₫");
 
         return criteria.Count > 0

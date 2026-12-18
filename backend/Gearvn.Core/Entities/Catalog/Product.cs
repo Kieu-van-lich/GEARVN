@@ -22,6 +22,7 @@ public class Product
     public string Model3DType { get; set; } = "NONE";
     public string? Model3DUrl { get; set; }
     public string Status { get; set; } = "ACTIVE";
+    public string? SearchNormalized { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     public Category Category { get; set; } = null!;

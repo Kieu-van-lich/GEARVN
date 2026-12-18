@@ -438,6 +438,59 @@ public class ShowroomBookingTests
         Assert.Equal(HttpStatusCode.BadRequest, soonReschedule.StatusCode);
     }
 
+    [Fact]
+    public async Task GetAvailability_PastDateMarksSlotsBlocked_AndGuestLookupMatchesFormattedPhone()
+    {
+        using var factory = await CreateSeededFactoryAsync();
+        using var client = factory.CreateClient();
+        var pastDate = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7)).AddDays(-1);
+        var futureDate = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7)).AddDays(6);
+
+        Guid hcmShowroomId;
+        Guid kbLabId;
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var hcm = await db.Showrooms.FirstAsync(s => s.Slug == "gearvn-atelier-hcm-q1");
+            var kbLab = await db.ExperienceStations.FirstAsync(st => st.ShowroomId == hcm.Id && st.Name == "Keyboard & Switch Lab");
+            hcmShowroomId = hcm.Id;
+            kbLabId = kbLab.Id;
+        }
+
+        // Past date availability -> every slot is blocked and has 0 available spots
+        var pastAvail = await client.GetFromJsonAsync<StationAvailabilityResponse>(
+            $"/api/bookings/availability?stationId={kbLabId}&date={pastDate:yyyy-MM-dd}", JsonOptions);
+        Assert.NotNull(pastAvail);
+        Assert.NotEmpty(pastAvail.Slots);
+        Assert.All(pastAvail.Slots, s =>
+        {
+            Assert.True(s.IsBlocked);
+            Assert.Equal(0, s.AvailableSpots);
+            Assert.Equal("BLOCKED", s.Status);
+        });
+
+        // Empty stationId short-circuits to 404
+        var emptyStationResp = await client.GetAsync($"/api/bookings/availability?stationId={Guid.Empty}&date={futureDate:yyyy-MM-dd}");
+        Assert.Equal(HttpStatusCode.NotFound, emptyStationResp.StatusCode);
+
+        // Guest booking lookup tolerates spaces/dashes in phone number
+        var createResp = await client.PostAsJsonAsync("/api/bookings", new CreateBookingRequest
+        {
+            ShowroomId = hcmShowroomId,
+            StationId = kbLabId,
+            BookingDate = futureDate,
+            TimeSlot = "14:00",
+            GuestName = "Phone Format Guest",
+            GuestPhone = "0908 111 222",
+            Items = [new CreateBookingItemRequest { ProductSlug = "gearvn-k75-pro" }]
+        });
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var booking = await createResp.Content.ReadFromJsonAsync<BookingDto>(JsonOptions);
+
+        var lookupResp = await client.GetAsync($"/api/bookings/{booking!.BookingCode}?guestPhone=0908-111-222");
+        Assert.Equal(HttpStatusCode.OK, lookupResp.StatusCode);
+    }
+
     private static async Task<GearvnShowroomWebApplicationFactory> CreateSeededFactoryAsync()
     {
         var factory = new GearvnShowroomWebApplicationFactory();

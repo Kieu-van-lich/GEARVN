@@ -1,0 +1,37 @@
+flowchart TD
+    Root["GEARVN Atelier Backend Core"]
+    Root --> Auth["Auth & Security"]
+    Root --> Catalog["Catalog & Search"]
+    Root --> Commerce["Cart, Voucher & Checkout"]
+    Root --> Orders["Order Lifecycle & Post-Sale"]
+    Root --> Engagement["Wishlist, Review & Back-in-Stock"]
+    Root --> Observability["Observability & Caching"]
+
+    Auth --> A1["Register / Login / Google OAuth"]
+    Auth --> A2["Forgot / Reset Password & Email Verify"]
+    Auth --> A3["Refresh Token Rotation & Reuse Detection"]
+    Auth --> A4["UserSessions CRUD & Logout All"]
+    Auth --> A5["Opt-in Admin TOTP MFA + Recovery Codes"]
+
+    Catalog --> C1["VietnameseSearchNormalizer + SearchNormalized"]
+    Catalog --> C2["SQL-pushed Filter, Variant Price & OFFSET/FETCH"]
+    Catalog --> C3["Compare 4 Products & Variant URL Sync"]
+
+    Commerce --> M1["Cart Merge (no stock=0 coercion) + Price Snapshot"]
+    Commerce --> M2["POST /api/orders/quote (Unified Shipping Policy)"]
+    Commerce --> M3["Voucher Rules, Per-User Limit & Picker"]
+    Commerce --> M4["OrderIdempotencyRecord + Atomic Stock"]
+
+    Orders --> O1["Tracking Token (HMAC-SHA256) & PII Guard"]
+    Orders --> O2["SePay Webhook Idempotency & Late-Payment Recon"]
+    Orders --> O3["Real OrderStatusHistory Timeline"]
+    Orders --> O4["Customer Cancel (Single Restore) & Reorder"]
+    Orders --> O5["Config-driven Return & Warranty Requests"]
+
+    Engagement --> E1["Wishlist Sync & Guest Merge"]
+    Engagement --> E2["Back-in-Stock Alert (0 -> >0 only)"]
+    Engagement --> E3["Verified Purchase Reviews & 1-5 Star Histogram"]
+
+    Observability --> S1["X-Correlation-ID & Safe ApiErrorResponse"]
+    Observability --> S2["Structured Request Duration Logging"]
+    Observability --> S3["IMemoryCache + Admin Write Invalidation"]

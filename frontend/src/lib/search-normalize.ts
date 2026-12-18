@@ -104,8 +104,31 @@ export interface SmartCatalogSearchResult {
   searchScanTruncated: boolean;
 }
 
-const MAX_SCAN_PAGES = 5;
-const SCAN_PAGE_SIZE = 50;
+export async function fetchCatalogWithSmartSearch(
+  params: SmartCatalogSearchParams,
+  signal?: AbortSignal,
+  trackColdStart = true,
+): Promise<SmartCatalogSearchResult> {
+  const query = new URLSearchParams();
+  appendNonSearchFilters(query, params);
+  const trimmedSearch = params.search?.trim() ?? "";
+  if (trimmedSearch) {
+    query.set("search", trimmedSearch);
+  }
+  query.set("page", String(Math.max(1, params.page)));
+  query.set("pageSize", String(Math.max(1, params.pageSize)));
+
+  const paged = await apiFetch<PagedResult<ProductSummaryDto>>(
+    `/api/products?${query.toString()}`,
+    { skipAuth: true, signal, trackColdStart },
+  );
+
+  return {
+    paged,
+    usedClientNormalizedSearch: false,
+    searchScanTruncated: false,
+  };
+}
 
 function appendNonSearchFilters(
   query: URLSearchParams,
@@ -124,93 +147,4 @@ function appendNonSearchFilters(
       if (v) query.set(`specs[${k}]`, v);
     }
   }
-}
-
-/**
- * Gọi /api/products tôn trọng toàn bộ bộ lọc phía server.
- * Khi có từ khóa `search`, tải trọn các trang theo bộ lọc hiện tại (tối đa 250 SP = 5x50)
- * để so khớp không dấu / đ-d / mã K75-K-75 chính xác thay vì chỉ lọc trên 1 trang 12 sản phẩm.
- */
-export async function fetchCatalogWithSmartSearch(
-  params: SmartCatalogSearchParams,
-  signal?: AbortSignal,
-  trackColdStart = true,
-): Promise<SmartCatalogSearchResult> {
-  const trimmedSearch = params.search?.trim() ?? "";
-
-  if (!trimmedSearch) {
-    const query = new URLSearchParams();
-    appendNonSearchFilters(query, params);
-    query.set("page", String(Math.max(1, params.page)));
-    query.set("pageSize", String(Math.max(1, params.pageSize)));
-
-    const paged = await apiFetch<PagedResult<ProductSummaryDto>>(
-      `/api/products?${query.toString()}`,
-      { skipAuth: true, signal, trackColdStart },
-    );
-
-    return {
-      paged,
-      usedClientNormalizedSearch: false,
-      searchScanTruncated: false,
-    };
-  }
-
-  // Fetch page 1 with pageSize=50 (backend cap) and all non-search server filters
-  const baseQuery = new URLSearchParams();
-  appendNonSearchFilters(baseQuery, params);
-  baseQuery.set("page", "1");
-  baseQuery.set("pageSize", String(SCAN_PAGE_SIZE));
-
-  const firstPage = await apiFetch<PagedResult<ProductSummaryDto>>(
-    `/api/products?${baseQuery.toString()}`,
-    { skipAuth: true, signal, trackColdStart },
-  );
-
-  const allItems: ProductSummaryDto[] = [...(firstPage.items ?? [])];
-  const totalPages = firstPage.totalPages ?? 1;
-  const pagesToFetch = Math.min(totalPages, MAX_SCAN_PAGES);
-  const searchScanTruncated = totalPages > MAX_SCAN_PAGES;
-
-  if (pagesToFetch > 1) {
-    const extraPromises: Promise<PagedResult<ProductSummaryDto>>[] = [];
-    for (let p = 2; p <= pagesToFetch; p += 1) {
-      const pq = new URLSearchParams(baseQuery);
-      pq.set("page", String(p));
-      extraPromises.push(
-        apiFetch<PagedResult<ProductSummaryDto>>(`/api/products?${pq.toString()}`, {
-          skipAuth: true,
-          signal,
-          trackColdStart: false,
-        }),
-      );
-    }
-    const extraResults = await Promise.all(extraPromises);
-    for (const pageRes of extraResults) {
-      allItems.push(...(pageRes.items ?? []));
-    }
-  }
-
-  const matched = allItems.filter((item) => matchesProductSearch(item, trimmedSearch));
-  const totalItems = matched.length;
-  const resultTotalPages =
-    totalItems === 0 ? 0 : Math.ceil(totalItems / Math.max(1, params.pageSize));
-  const safePage =
-    resultTotalPages === 0 ? 1 : Math.min(Math.max(1, params.page), resultTotalPages);
-  const pagedItems = matched.slice(
-    (safePage - 1) * params.pageSize,
-    safePage * params.pageSize,
-  );
-
-  return {
-    paged: {
-      items: pagedItems,
-      page: safePage,
-      pageSize: params.pageSize,
-      totalItems,
-      totalPages: resultTotalPages,
-    },
-    usedClientNormalizedSearch: true,
-    searchScanTruncated,
-  };
 }

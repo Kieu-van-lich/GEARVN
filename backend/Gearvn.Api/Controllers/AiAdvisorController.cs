@@ -25,6 +25,7 @@ public class AiAdvisorController : ControllerBase
     [HttpPost("recommend-gear")]
     [AllowAnonymous]
     [ProducesResponseType(typeof(GearRecommendResponse), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<ActionResult<GearRecommendResponse>> RecommendGear(
         [FromBody] GearRecommendRequest request,
         CancellationToken ct)

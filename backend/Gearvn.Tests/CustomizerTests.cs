@@ -184,6 +184,33 @@ public class CustomizerTests
         });
         Assert.Equal(HttpStatusCode.BadRequest, base64Resp.StatusCode);
 
+        // Reject protocol-relative PreviewImageUrl (//evil.com/...) -> 400
+        var protoRelativeResp = await userClient.PostAsJsonAsync("/api/customizer/configurations", new SaveConfigurationRequest
+        {
+            ProductSlug = "gearvn-k75-pro",
+            SelectedComponentCodes = [.. ValidK75BuildCodes],
+            PreviewImageUrl = "//evil.example/preview.png"
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, protoRelativeResp.StatusCode);
+
+        // Reject malformed absolute URL without host -> 400
+        var badSchemeResp = await userClient.PostAsJsonAsync("/api/customizer/configurations", new SaveConfigurationRequest
+        {
+            ProductSlug = "gearvn-k75-pro",
+            SelectedComponentCodes = [.. ValidK75BuildCodes],
+            PreviewImageUrl = "https://"
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, badSchemeResp.StatusCode);
+
+        // Reject control characters in EngravingText -> 400
+        var ctrlEngravingResp = await userClient.PostAsJsonAsync("/api/customizer/configurations", new SaveConfigurationRequest
+        {
+            ProductSlug = "gearvn-k75-pro",
+            SelectedComponentCodes = [.. ValidK75BuildCodes],
+            EngravingText = "LINE1\nLINE2"
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, ctrlEngravingResp.StatusCode);
+
         // Reject incompatible build (case-pc + plate-brass) -> 400
         var incompatibleSaveResp = await userClient.PostAsJsonAsync("/api/customizer/configurations", new SaveConfigurationRequest
         {

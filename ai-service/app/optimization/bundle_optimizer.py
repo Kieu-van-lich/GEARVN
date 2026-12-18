@@ -153,6 +153,7 @@ def recommend_setup_bundle(
     if missing_categories:
         return {
             "status": "missing_category",
+            "isFallback": False,
             "totalBudgetVnd": total_budget_vnd,
             "minRequiredBudget": min_required_total if pools else None,
             "missingCategories": missing_categories,
@@ -179,6 +180,7 @@ def recommend_setup_bundle(
         ]
         return {
             "status": "insufficient_budget",
+            "isFallback": False,
             "totalBudgetVnd": total_budget_vnd,
             "minRequiredBudget": min_required_total,
             "shortfallVnd": shortfall,
@@ -276,6 +278,7 @@ def recommend_setup_bundle(
 
     return {
         "status": "ok" if bundles_out else "no_match",
+        "isFallback": False,
         "totalBudgetVnd": total_budget_vnd,
         "minRequiredBudget": min_required_total,
         "missingCategories": [],

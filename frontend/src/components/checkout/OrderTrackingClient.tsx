@@ -18,16 +18,45 @@ import {
   Zap,
 } from "lucide-react";
 import { CustomBuildDetailsDisclosure } from "@/components/shared/CustomBuildDetailsDisclosure";
-import { ApiError, apiFetch } from "@/lib/api-client";
+import { ApiError, apiFetch, getOrCreateCartSessionId } from "@/lib/api-client";
+import { useCartStore } from "@/stores/cart-store";
 import { formatVnd } from "@/lib/format";
 import {
   getOrderStatusInfo,
   getPaymentMethodLabel,
   getPaymentStatusInfo,
 } from "@/lib/status-labels";
-import type { OrderDto, OrderPaymentStatusDto, SepayWebhookResultDto } from "@/lib/types";
+import type {
+  OrderDto,
+  OrderPaymentStatusDto,
+  ReorderResultDto,
+  SepayWebhookResultDto,
+  TrackingTokenResponse,
+} from "@/lib/types";
 import { useAuthStore } from "@/stores/auth-store";
 import { StatusBadge } from "@/components/ui/SurfaceStates";
+
+function getOrderTrackStorageKey(orderCode: string): string {
+  return `gearvn_order_track_${orderCode.trim().toUpperCase()}`;
+}
+
+function readStoredTrackingToken(orderCode: string): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.sessionStorage.getItem(getOrderTrackStorageKey(orderCode));
+  } catch {
+    return null;
+  }
+}
+
+function storeTrackingToken(orderCode: string, token: string): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(getOrderTrackStorageKey(orderCode), token);
+  } catch {
+    // Ignore storage restriction
+  }
+}
 
 const STEPS = [
   { key: "PENDING", label: "Tiếp nhận" },
@@ -38,13 +67,15 @@ const STEPS = [
 ];
 
 export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
-  const searchParams = useSearchParams();
-  const initialEmail = searchParams.get("email") ?? "";
+  useSearchParams();
 
   const user = useAuthStore((s) => s.user);
   const openAuthModal = useAuthStore((s) => s.openAuthModal);
+  const fetchCart = useCartStore((s) => s.fetchCart);
+  const openCartDrawer = useCartStore((s) => s.openDrawer);
 
-  const [guestEmail, setGuestEmail] = useState(initialEmail);
+  const [guestEmail, setGuestEmail] = useState("");
+  const [trackingToken, setTrackingToken] = useState<string | null>(null);
   const [order, setOrder] = useState<OrderDto | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [requiresVerification, setRequiresVerification] = useState(false);
@@ -56,23 +87,32 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
     externalTxId?: string | null;
     referenceCode?: string | null;
   } | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const fetchOrder = useCallback(
-    async (emailOverride?: string) => {
+    async (tokenOverride?: string | null) => {
       setIsLoading(true);
       setErrorMsg(null);
       setNotFoundError(false);
       setRequiresVerification(false);
 
-      const email = (emailOverride ?? guestEmail).trim();
-      const qs = email ? `?guestEmail=${encodeURIComponent(email)}` : "";
+      const effectiveToken = tokenOverride ?? trackingToken ?? readStoredTrackingToken(orderCode);
+      const headers: Record<string, string> = {};
+      if (effectiveToken) {
+        headers["X-Order-Tracking-Token"] = effectiveToken;
+      }
 
       try {
         const data = await apiFetch<OrderDto>(
-          `/api/orders/${encodeURIComponent(orderCode)}${qs}`,
-          { trackColdStart: false },
+          `/api/orders/${encodeURIComponent(orderCode)}`,
+          { trackColdStart: false, headers },
         );
         setOrder(data);
+        if (effectiveToken) {
+          setTrackingToken(effectiveToken);
+        }
         setIsLoading(false);
       } catch (err) {
         if (err instanceof ApiError) {
@@ -91,16 +131,40 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
         setIsLoading(false);
       }
     },
-    [orderCode, guestEmail],
+    [orderCode, trackingToken],
   );
 
   useEffect(() => {
-    void fetchOrder(initialEmail);
-  }, [fetchOrder, initialEmail, user?.id]);
+    const stored = readStoredTrackingToken(orderCode);
+    void fetchOrder(stored);
+  }, [fetchOrder, orderCode, user?.id]);
 
-  const handleLookup = (e: FormEvent) => {
+  const handleLookup = async (e: FormEvent) => {
     e.preventDefault();
-    void fetchOrder(guestEmail);
+    const cleanEmail = guestEmail.trim();
+    if (!cleanEmail) return;
+    setIsLoading(true);
+    setErrorMsg(null);
+    try {
+      const issued = await apiFetch<TrackingTokenResponse>(
+        `/api/orders/${encodeURIComponent(orderCode)}/tracking-token`,
+        {
+          method: "POST",
+          skipAuth: true,
+          trackColdStart: false,
+          body: JSON.stringify({ email: cleanEmail }),
+        },
+      );
+      storeTrackingToken(orderCode, issued.trackingToken);
+      setTrackingToken(issued.trackingToken);
+      await fetchOrder(issued.trackingToken);
+    } catch (err) {
+      setRequiresVerification(true);
+      setErrorMsg(
+        err instanceof Error ? err.message : "Thông tin xác minh đơn hàng chưa chính xác.",
+      );
+      setIsLoading(false);
+    }
   };
 
   const handleSimulateSandboxPayment = async () => {
@@ -121,9 +185,14 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
         referenceCode: simRes.referenceCode,
       });
 
+      const effectiveToken = trackingToken ?? readStoredTrackingToken(order.orderCode);
       const status = await apiFetch<OrderPaymentStatusDto>(
         `/api/orders/${order.orderCode}/payment-status`,
-        { trackColdStart: false, skipAuth: true },
+        {
+          trackColdStart: false,
+          skipAuth: !user,
+          headers: effectiveToken ? { "X-Order-Tracking-Token": effectiveToken } : {},
+        },
       );
       setOrder((prev) =>
         prev
@@ -234,6 +303,62 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
     );
   }
 
+  const handleCustomerCancel = async () => {
+    if (!order || actionBusy) return;
+    setActionBusy(true);
+    setActionNotice(null);
+    setActionError(null);
+    try {
+      const effectiveToken = trackingToken ?? readStoredTrackingToken(order.orderCode);
+      const updated = await apiFetch<OrderDto>(
+        `/api/orders/${encodeURIComponent(order.orderCode)}/cancel`,
+        {
+          method: "POST",
+          headers: effectiveToken ? { "X-Order-Tracking-Token": effectiveToken } : {},
+          body: JSON.stringify({ reason: "Khách hàng hủy từ trang theo dõi đơn" }),
+        },
+      );
+      setOrder(updated);
+      setActionNotice("Đã hủy đơn hàng thành công. Tồn kho và lượt voucher đã được hoàn trả.");
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Không thể hủy đơn hàng này.");
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const handleReorder = async () => {
+    if (!order || actionBusy) return;
+    setActionBusy(true);
+    setActionNotice(null);
+    setActionError(null);
+    try {
+      const effectiveToken = trackingToken ?? readStoredTrackingToken(order.orderCode);
+      const headers: Record<string, string> = {};
+      if (effectiveToken) headers["X-Order-Tracking-Token"] = effectiveToken;
+      const sess = getOrCreateCartSessionId();
+      if (sess) headers["X-Cart-Session"] = sess;
+      const res = await apiFetch<ReorderResultDto>(
+        `/api/orders/${encodeURIComponent(order.orderCode)}/reorder`,
+        {
+          method: "POST",
+          headers,
+        },
+      );
+      await fetchCart();
+      const notes: string[] = [];
+      if (res.addedCount > 0) notes.push(`Đã thêm ${res.addedCount} sản phẩm vào giỏ hàng.`);
+      if (res.skippedItems.length > 0) notes.push(`Bỏ qua: ${res.skippedItems.join("; ")}`);
+      if (res.priceChangedItems.length > 0) notes.push(`Cập nhật giá: ${res.priceChangedItems.join("; ")}`);
+      setActionNotice(notes.join(" ") || "Đã xử lý yêu cầu mua lại.");
+      if (res.addedCount > 0) openCartDrawer();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Không thể mua lại đơn hàng.");
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   const isTerminalCancel =
     order.orderStatus === "CANCELLED" || order.orderStatus === "RETURNED";
   const isPaymentFailedOrExpired =
@@ -277,8 +402,39 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
                 <RefreshCw className="h-3.5 w-3.5" />
                 <span>Làm mới</span>
               </button>
+              <button
+                type="button"
+                disabled={actionBusy}
+                data-testid="order-reorder-btn"
+                onClick={() => void handleReorder()}
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#171719]/20 bg-[#F6F5F2] px-3 py-1 text-xs font-semibold text-[#171719] hover:border-[#C7381E] hover:text-[#C7381E] disabled:opacity-50"
+              >
+                Mua lại
+              </button>
+              {(order.orderStatus === "PENDING" || order.orderStatus === "CONFIRMED") && (
+                <button
+                  type="button"
+                  disabled={actionBusy}
+                  data-testid="order-cancel-btn"
+                  onClick={() => void handleCustomerCancel()}
+                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#B91C1C]/35 bg-[#FEF2F2] px-3 py-1 text-xs font-semibold text-[#991B1B] hover:bg-[#FEE2E2] disabled:opacity-50"
+                >
+                  Hủy đơn hàng
+                </button>
+              )}
             </div>
           </div>
+
+          {actionNotice && (
+            <div className="mt-4 rounded-xl border border-[#15803D]/25 bg-[#F0FDF4] px-4 py-2.5 text-xs font-medium text-[#166534]">
+              {actionNotice}
+            </div>
+          )}
+          {actionError && (
+            <div role="alert" className="mt-4 rounded-xl border border-[#B91C1C]/25 bg-[#FEF2F2] px-4 py-2.5 text-xs font-medium text-[#991B1B]">
+              {actionError}
+            </div>
+          )}
 
           {/* Progress Stepper */}
           {!isTerminalCancel && (
@@ -543,6 +699,31 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
               })}
             </ul>
           </div>
+
+          {/* Real Status History Timeline */}
+          {order.statusHistory && order.statusHistory.length > 0 && (
+            <div data-testid="order-status-timeline" className="mt-6 border-t border-[#171719]/10 pt-5">
+              <h2 className="mb-3 font-heading text-base font-bold">
+                Lịch sử xử lý đơn hàng
+              </h2>
+              <ol className="space-y-2.5 border-l-2 border-[#C7381E]/30 pl-4 text-xs">
+                {order.statusHistory.map((h, idx) => (
+                  <li key={`${h.toStatus}-${idx}`} className="relative">
+                    <span className="absolute -left-[21px] top-1 h-2.5 w-2.5 rounded-full bg-[#C7381E]" />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-[#171719]">
+                        {getOrderStatusInfo(h.toStatus).label}
+                      </span>
+                      <span className="font-mono-tech text-[#595962]">
+                        {new Date(h.changedAt).toLocaleString("vi-VN")}
+                      </span>
+                    </div>
+                    {h.note && <p className="mt-0.5 text-[#595962]">{h.note}</p>}
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
         </div>
       </div>
     </div>

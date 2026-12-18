@@ -308,4 +308,114 @@ public class AiAdvisorFallbackTests
         Assert.Equal("mock-rule-v1", result.Source);
         Assert.Contains(result.RecommendedProducts, p => p.Slug == "gang-tay-gaming");
     }
+
+    [Fact]
+    public async Task RecommendAsync_CircuitBreakerOpensAfterFailures_AndRecoversAfterCooldown()
+    {
+        await using var db = await CreateSeededDbAsync();
+        var fallback = new MockAiAdvisorService(db);
+
+        var now = DateTimeOffset.UtcNow;
+        var breaker = new AiServiceCircuitBreaker(
+            failureThreshold: 2,
+            openDuration: TimeSpan.FromSeconds(30),
+            utcNow: () => now);
+
+        var httpCalls = 0;
+        var shouldFail = true;
+
+        var handler = new StubHttpMessageHandler((_, _) =>
+        {
+            httpCalls++;
+            if (shouldFail)
+            {
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable));
+            }
+
+            var okPayload = new GearRecommendResponse
+            {
+                Source = "gearvn-ai-tfidf-v1",
+                SummaryReason = "Recovered remote response.",
+                RecommendedProducts =
+                [
+                    new RecommendedProductDto { Slug = "gearvn-k75-pro", MatchScore = 1.4, Reason = "Active item" },
+                    new RecommendedProductDto { Slug = "gearvn-k75-pro", MatchScore = 0.8, Reason = "Duplicate" }
+                ]
+            };
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(okPayload, options: CamelCaseJson)
+            });
+        });
+
+        using var httpClient = new HttpClient(handler)
+        {
+            BaseAddress = new Uri("http://127.0.0.1:7860/")
+        };
+
+        var service = new HttpAiAdvisorService(
+            new StubHttpClientFactory(httpClient),
+            fallback,
+            NullLogger<HttpAiAdvisorService>.Instance,
+            TimeSpan.FromSeconds(5),
+            breaker);
+
+        var req = new GearRecommendRequest { GameGenres = ["MOBA"], SoundPreference = "THOCK" };
+
+        // First 2 calls hit remote and trip circuit breaker
+        Assert.Equal("mock-rule-v1", (await service.RecommendAsync(req)).Source);
+        Assert.Equal("mock-rule-v1", (await service.RecommendAsync(req)).Source);
+        Assert.Equal(2, httpCalls);
+
+        // 3rd call skips remote immediately while breaker is open
+        Assert.Equal("mock-rule-v1", (await service.RecommendAsync(req)).Source);
+        Assert.Equal(2, httpCalls);
+
+        // Advance clock past cooldown and allow remote recovery
+        shouldFail = false;
+        now = now.AddSeconds(31);
+
+        var recovered = await service.RecommendAsync(req);
+        Assert.Equal(3, httpCalls);
+        Assert.Equal("gearvn-ai-tfidf-v1", recovered.Source);
+        Assert.Single(recovered.RecommendedProducts);
+        Assert.Equal(1.0, recovered.RecommendedProducts[0].MatchScore);
+    }
+
+    [Fact]
+    public async Task RecommendAsync_FallsBackToMock_WhenRemoteReturnsOnlyInactiveOrDeletedSlugs()
+    {
+        await using var db = await CreateSeededDbAsync();
+        var fallback = new MockAiAdvisorService(db);
+
+        var stalePayload = new GearRecommendResponse
+        {
+            Source = "gearvn-ai-tfidf-v1",
+            SummaryReason = "Stale catalog recommendation.",
+            RecommendedProducts =
+            [
+                new RecommendedProductDto { Slug = "deleted-ghost-product", MatchScore = 0.99, Reason = "Ghost" }
+            ]
+        };
+
+        var handler = new StubHttpMessageHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = JsonContent.Create(stalePayload, options: CamelCaseJson)
+            }));
+
+        using var httpClient = new HttpClient(handler)
+        {
+            BaseAddress = new Uri("http://127.0.0.1:7860/")
+        };
+
+        var service = new HttpAiAdvisorService(
+            new StubHttpClientFactory(httpClient),
+            fallback,
+            NullLogger<HttpAiAdvisorService>.Instance);
+
+        var result = await service.RecommendAsync(new GearRecommendRequest { GameGenres = ["FPS"] });
+        Assert.Equal("mock-rule-v1", result.Source);
+        Assert.NotEmpty(result.RecommendedProducts);
+    }
 }

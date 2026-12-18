@@ -135,6 +135,61 @@ public partial class SepayPaymentService : ISepayPaymentService
             });
         }
 
+        if (order.OrderStatus is "CANCELLED" or "RETURNED" || order.PaymentStatus is "EXPIRED" or "REFUNDED")
+        {
+            var reconcileNow = DateTime.UtcNow;
+            _db.PaymentTransactions.Add(new PaymentTransaction
+            {
+                OrderId = order.Id,
+                Gateway = isSandbox ? "SEPAY_SANDBOX" : "SEPAY",
+                ExternalTxId = externalTxId,
+                TransferAmount = payload.TransferAmount,
+                Content = payload.Content,
+                ReferenceCode = payload.ReferenceCode,
+                RawPayloadJson = string.IsNullOrWhiteSpace(rawPayloadJson) ? null : rawPayloadJson,
+                CreatedAt = reconcileNow
+            });
+            _db.OrderStatusHistories.Add(new OrderStatusHistory
+            {
+                OrderId = order.Id,
+                FromStatus = order.OrderStatus,
+                ToStatus = order.OrderStatus,
+                ChangedBy = isSandbox ? "SEPAY_SANDBOX" : "SEPAY_WEBHOOK",
+                Note = $"[ĐỐI SOÁT] Nhận chuyển khoản muộn #{externalTxId} ({payload.TransferAmount:N0}₫) khi đơn đang ở trạng thái {order.OrderStatus}/{order.PaymentStatus}.",
+                CreatedAt = reconcileNow
+            });
+            try
+            {
+                await _db.SaveChangesAsync(ct);
+            }
+            catch (DbUpdateException)
+            {
+                return CommerceResult<SepayWebhookResultDto>.Success(200, new SepayWebhookResultDto
+                {
+                    Success = true,
+                    Status = "already_processed",
+                    AlreadyProcessed = true,
+                    OrderCode = order.OrderCode,
+                    ExternalTxId = externalTxId,
+                    ReferenceCode = payload.ReferenceCode,
+                    IsSandbox = isSandbox,
+                    Message = "Giao dịch đã được ghi nhận đối soát trước đó."
+                });
+            }
+
+            return CommerceResult<SepayWebhookResultDto>.Success(200, new SepayWebhookResultDto
+            {
+                Success = false,
+                Status = "late_payment_reconciliation",
+                AlreadyProcessed = false,
+                OrderCode = order.OrderCode,
+                ExternalTxId = externalTxId,
+                ReferenceCode = payload.ReferenceCode,
+                IsSandbox = isSandbox,
+                Message = $"Đơn hàng {order.OrderCode} đang ở trạng thái {order.OrderStatus}/{order.PaymentStatus}; giao dịch đã được ghi nhận để đối soát hoàn tiền."
+            });
+        }
+
         if (payload.TransferAmount < order.TotalAmount)
         {
             _logger.LogWarning(
@@ -142,6 +197,17 @@ public partial class SepayPaymentService : ISepayPaymentService
                 order.OrderCode,
                 payload.TransferAmount,
                 order.TotalAmount);
+
+            _db.OrderStatusHistories.Add(new OrderStatusHistory
+            {
+                OrderId = order.Id,
+                FromStatus = order.OrderStatus,
+                ToStatus = order.OrderStatus,
+                ChangedBy = isSandbox ? "SEPAY_SANDBOX" : "SEPAY_WEBHOOK",
+                Note = $"[ĐỐI SOÁT] Chuyển khoản thiếu #{externalTxId}: nhận {payload.TransferAmount:N0}₫ / cần {order.TotalAmount:N0}₫.",
+                CreatedAt = DateTime.UtcNow
+            });
+            await _db.SaveChangesAsync(ct);
 
             return CommerceResult<SepayWebhookResultDto>.Success(200, new SepayWebhookResultDto
             {
@@ -157,6 +223,9 @@ public partial class SepayPaymentService : ISepayPaymentService
         }
 
         var now = DateTime.UtcNow;
+        var isRelational = _db.Database.IsRelational();
+        await using var tx = isRelational ? await _db.Database.BeginTransactionAsync(ct) : null;
+
         order.PaymentStatus = "PAID";
         order.SepayTransactionId = externalTxId;
         order.PaidAt = now;
@@ -189,7 +258,32 @@ public partial class SepayPaymentService : ISepayPaymentService
             CreatedAt = now
         });
 
-        await _db.SaveChangesAsync(ct);
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+            if (tx is not null)
+            {
+                await tx.CommitAsync(ct);
+            }
+        }
+        catch (DbUpdateException)
+        {
+            if (tx is not null)
+            {
+                await tx.RollbackAsync(ct);
+            }
+            return CommerceResult<SepayWebhookResultDto>.Success(200, new SepayWebhookResultDto
+            {
+                Success = true,
+                Status = "already_processed",
+                AlreadyProcessed = true,
+                OrderCode = order.OrderCode,
+                ExternalTxId = externalTxId,
+                ReferenceCode = payload.ReferenceCode,
+                IsSandbox = isSandbox,
+                Message = "Giao dịch đã được xử lý trước đó."
+            });
+        }
 
         return CommerceResult<SepayWebhookResultDto>.Success(200, new SepayWebhookResultDto
         {

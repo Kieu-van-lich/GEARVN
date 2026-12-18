@@ -28,6 +28,7 @@ Tư vấn sản phẩm bằng Hybrid ML (tương thích ngược hoàn toàn v�
   - `source`: `"gearvn-ai-tfidf-v1"` (giữ tương thích) hoặc `"mock-rule-v1"` (fallback)
   - `modelVersion`: `"gearvn-hybrid-ml-v2.0"`
   - `catalogVersion`: mã băm phiên bản catalog đồng bộ
+  - `isFallback`: `boolean` (`false` khi phục vụ từ Python AI Service; `true` khi chạy qua `MockAiAdvisorService` hoặc bộ giải offline frontend)
   - `recommendationId`: ID lượt gợi ý dùng cho feedback/telemetry
   - `resultStatus`: `"ok"` | `"no_match"` | `"budget_exceeded"`
   - `summaryReason`: tóm tắt tiếng Việt dễ hiểu
@@ -68,7 +69,7 @@ Tối ưu tổ hợp linh kiện 3D bằng Beam Search cho đúng mẫu sản ph
   "preserveSelectedComponents": true
 }
 ```
-- **Response (`200 OK`)**: `status` (`"ok"` | `"budget_exceeded"` | `"incompatible_locks"` | `"unsupported_product"`), `compatible`, `summaryReason`, `recommendedBuild`, `builds` (tối đa 3 phương án: `budget`, `recommended`, `upgrade`), `minRequiredBudget`. Mỗi build bao gồm `componentCodes`, `changedComponentCodes`, `configurationTotal`, `priceDeltaFromCurrent`, `budgetStatus`, `reasons`, `tradeoffs`, `bomItems`.
+- **Response (`200 OK`)**: `status` (`"ok"` | `"budget_exceeded"` | `"incompatible_locks"` | `"unsupported"` / `"unsupported_product"`), `isFallback`, `conflictingComponentCodes` (danh sách mã khóa xung đột 2 chiều khi `status = "incompatible_locks"`), `compatible`, `summaryReason`, `recommendedBuild`, `builds` (tối đa 3 phương án: `budget`, `recommended`, `upgrade`), `minRequiredBudget`. Mỗi build bao gồm `componentCodes`, `changedComponentCodes`, `configurationTotal`, `priceDeltaFromCurrent`, `budgetStatus`, `reasons`, `tradeoffs`, `bomItems`. (`soundPreference` chỉ áp dụng cho bàn phím cơ `ban-phim-co` / `KEYBOARD`.)
 
 ### 1.4 `POST /api/ai/recommend-similar` & `POST /api/ai/recommend-complementary`
 - **Request**: `{ "productSlug": "gearvn-m1-pro", "category": "chuot-gaming", "limit": 4 }`
@@ -110,6 +111,7 @@ Ghi nhận tín hiệu hành vi và đánh giá người dùng (non-blocking).
 Mọi endpoint `/internal/*` bắt buộc header `X-API-Key` khớp `AI_API_KEY` (so sánh hằng thời gian `hmac.compare_digest`). Thiếu hoặc sai trả `401 Unauthorized`.
 
 - `GET /health`, `GET /health/live`, `GET /health/ready` (không trả bí mật; báo `modelVersion`, `catalogVersion`, `indexed_items`, `indexed_categories`, `catalogFreshness`, `modelReady`, `degradedMode`).
+- Backend `GET /api/health` trả thêm `applicationVersion`, `gitCommit`, `buildTimestamp`, `aiContractVersion` (`"gearvn-hybrid-ml-v2.0"`).
 - `POST /internal/catalog/sync` — đồng bộ catalog nguyên tử từ `.NET`.
 - `GET /internal/metrics` — số liệu nội bộ Python AI.
 - `POST /internal/recommend-gear`, `/internal/recommend` (legacy alias), `/internal/chat`, `/internal/suggest-3d-build`, `/internal/recommend-similar`, `/internal/recommend-complementary`, `/internal/recommend-bundle`, `/internal/feedback`.

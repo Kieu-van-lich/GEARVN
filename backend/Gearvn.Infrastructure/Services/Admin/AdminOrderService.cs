@@ -146,14 +146,17 @@ public class AdminOrderService : IAdminOrderService
                 var fromStatus = order.OrderStatus.ToUpperInvariant();
                 if (!AllowedTransitions.TryGetValue(fromStatus, out var allowedNext) || !allowedNext.Contains(toStatus))
                 {
+                    var code = toStatus == "CANCELLED" ? "ORDER_NOT_CANCELLABLE" : "INVALID_ORDER_TRANSITION";
                     return CommerceResult<AdminOrderDetailDto>.Failure(
                         400,
-                        $"Không thể chuyển trạng thái đơn hàng từ '{fromStatus}' sang '{toStatus}'.");
+                        $"Không thể chuyển trạng thái đơn hàng từ '{fromStatus}' sang '{toStatus}'.",
+                        code);
                 }
 
+                var now = DateTime.UtcNow;
                 if (toStatus is "CANCELLED" or "RETURNED")
                 {
-                    await RestoreInventoryAndVoucherAsync(order, isRelational, ct);
+                    await RestoreInventoryAndVoucherAsync(order, isRelational, now, ct);
                 }
 
                 order.OrderStatus = toStatus;
@@ -164,7 +167,7 @@ public class AdminOrderService : IAdminOrderService
                     ToStatus = toStatus,
                     ChangedBy = changedBy,
                     Note = string.IsNullOrWhiteSpace(request.Note) ? null : request.Note.Trim(),
-                    CreatedAt = DateTime.UtcNow
+                    CreatedAt = now
                 });
 
                 await _db.SaveChangesAsync(ct);
@@ -199,7 +202,7 @@ public class AdminOrderService : IAdminOrderService
         }
     }
 
-    private async Task RestoreInventoryAndVoucherAsync(Order order, bool isRelational, CancellationToken ct)
+    private async Task RestoreInventoryAndVoucherAsync(Order order, bool isRelational, DateTime now, CancellationToken ct)
     {
         var skuQtyMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var componentQtyMap = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -220,64 +223,97 @@ public class AdminOrderService : IAdminOrderService
             }
         }
 
+        var shouldRestoreInventory = order.InventoryRestoredAt is null;
+        var shouldRestoreVoucher = order.VoucherId.HasValue && order.VoucherRestoredAt is null;
+
         if (isRelational)
         {
-            foreach (var (sku, qty) in skuQtyMap)
+            if (shouldRestoreInventory)
             {
-                await _db.Database.ExecuteSqlInterpolatedAsync(
-                    $"UPDATE ProductVariants SET StockQty = StockQty + {qty} WHERE Sku = {sku}",
+                var marked = await _db.Database.ExecuteSqlInterpolatedAsync(
+                    $"UPDATE Orders SET InventoryRestoredAt = {now} WHERE Id = {order.Id} AND InventoryRestoredAt IS NULL",
                     ct);
+                if (marked > 0)
+                {
+                    foreach (var (sku, qty) in skuQtyMap)
+                    {
+                        await _db.Database.ExecuteSqlInterpolatedAsync(
+                            $"UPDATE ProductVariants SET StockQty = StockQty + {qty} WHERE Sku = {sku}",
+                            ct);
+                    }
+
+                    foreach (var (code, qty) in componentQtyMap)
+                    {
+                        await _db.Database.ExecuteSqlInterpolatedAsync(
+                            $"UPDATE CustomComponents SET StockQty = StockQty + {qty} WHERE Code = {code}",
+                            ct);
+                    }
+                    order.InventoryRestoredAt = now;
+                }
             }
 
-            foreach (var (code, qty) in componentQtyMap)
+            if (shouldRestoreVoucher)
             {
-                await _db.Database.ExecuteSqlInterpolatedAsync(
-                    $"UPDATE CustomComponents SET StockQty = StockQty + {qty} WHERE Code = {code}",
+                var markedVoucher = await _db.Database.ExecuteSqlInterpolatedAsync(
+                    $"UPDATE Orders SET VoucherRestoredAt = {now} WHERE Id = {order.Id} AND VoucherRestoredAt IS NULL",
                     ct);
-            }
-
-            if (order.VoucherId.HasValue)
-            {
-                var voucherId = order.VoucherId.Value;
-                await _db.Database.ExecuteSqlInterpolatedAsync(
-                    $"UPDATE Vouchers SET UsedCount = CASE WHEN UsedCount > 0 THEN UsedCount - 1 ELSE 0 END WHERE Id = {voucherId}",
-                    ct);
+                if (markedVoucher > 0)
+                {
+                    var voucherId = order.VoucherId!.Value;
+                    await _db.Database.ExecuteSqlInterpolatedAsync(
+                        $"UPDATE Vouchers SET UsedCount = CASE WHEN UsedCount > 0 THEN UsedCount - 1 ELSE 0 END WHERE Id = {voucherId}",
+                        ct);
+                    await _db.Database.ExecuteSqlInterpolatedAsync(
+                        $"UPDATE VoucherUsages SET RestoredAt = {now} WHERE OrderId = {order.Id} AND RestoredAt IS NULL",
+                        ct);
+                    order.VoucherRestoredAt = now;
+                }
             }
         }
         else
         {
-            if (skuQtyMap.Count > 0)
+            if (shouldRestoreInventory)
             {
-                var skus = skuQtyMap.Keys.ToList();
-                var variants = await _db.ProductVariants.Where(v => skus.Contains(v.Sku)).ToListAsync(ct);
-                foreach (var v in variants)
+                order.InventoryRestoredAt = now;
+                if (skuQtyMap.Count > 0)
                 {
-                    if (skuQtyMap.TryGetValue(v.Sku, out var qty))
+                    var skus = skuQtyMap.Keys.ToList();
+                    var variants = await _db.ProductVariants.Where(v => skus.Contains(v.Sku)).ToListAsync(ct);
+                    foreach (var v in variants)
                     {
-                        v.StockQty += qty;
+                        if (skuQtyMap.TryGetValue(v.Sku, out var qty))
+                        {
+                            v.StockQty += qty;
+                        }
+                    }
+                }
+
+                if (componentQtyMap.Count > 0)
+                {
+                    var codes = componentQtyMap.Keys.ToList();
+                    var components = await _db.CustomComponents.Where(c => codes.Contains(c.Code)).ToListAsync(ct);
+                    foreach (var c in components)
+                    {
+                        if (componentQtyMap.TryGetValue(c.Code, out var qty))
+                        {
+                            c.StockQty += qty;
+                        }
                     }
                 }
             }
 
-            if (componentQtyMap.Count > 0)
+            if (shouldRestoreVoucher)
             {
-                var codes = componentQtyMap.Keys.ToList();
-                var components = await _db.CustomComponents.Where(c => codes.Contains(c.Code)).ToListAsync(ct);
-                foreach (var c in components)
-                {
-                    if (componentQtyMap.TryGetValue(c.Code, out var qty))
-                    {
-                        c.StockQty += qty;
-                    }
-                }
-            }
-
-            if (order.VoucherId.HasValue)
-            {
-                var voucher = await _db.Vouchers.FirstOrDefaultAsync(v => v.Id == order.VoucherId.Value, ct);
+                order.VoucherRestoredAt = now;
+                var voucher = await _db.Vouchers.FirstOrDefaultAsync(v => v.Id == order.VoucherId!.Value, ct);
                 if (voucher is not null && voucher.UsedCount > 0)
                 {
                     voucher.UsedCount -= 1;
+                }
+                var usage = await _db.VoucherUsages.FirstOrDefaultAsync(u => u.OrderId == order.Id && u.RestoredAt == null, ct);
+                if (usage is not null)
+                {
+                    usage.RestoredAt = now;
                 }
             }
         }

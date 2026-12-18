@@ -1,0 +1,53 @@
+@startuml GEARVN_Atelier_Customer_UseCase
+left to right direction
+actor "Khách vãng lai (Guest)" as Guest
+actor "Khách hàng (Customer)" as Customer
+actor "Nhân viên (Staff)" as Staff
+actor "Quản trị viên (Admin)" as Admin
+actor "SePay Webhook" as SePay
+
+rectangle "GEARVN Atelier Platform" {
+  usecase "Tìm kiếm & Lọc Gaming Gear\n(Có dấu / Không dấu / SQL)" as UC_Search
+  usecase "Xem chi tiết & So sánh 4 SP" as UC_Compare
+  usecase "Tùy chỉnh 3D & Gợi ý AI ML" as UC_3D
+  usecase "Quản lý giỏ hàng & Thanh Free-Ship" as UC_Cart
+  usecase "Đặt hàng (Quote + Idempotency + Address)" as UC_Order
+  usecase "Chọn mã giảm giá khả dụng" as UC_Voucher
+  usecase "Tra cứu đơn (Tracking Token)" as UC_Track
+  usecase "Hủy đơn & Mua lại" as UC_CancelReorder
+  usecase "Đăng ký / Đăng nhập / Google OAuth" as UC_Auth
+  usecase "Quên mật khẩu & Xác thực Email" as UC_Reset
+  usecase "Quản lý phiên đăng nhập" as UC_Sessions
+  usecase "Wishlist & Báo khi có hàng" as UC_WishBis
+  usecase "Đánh giá xác nhận mua hàng" as UC_Review
+  usecase "Yêu cầu Đổi trả / Bảo hành" as UC_Return
+  usecase "Đặt lịch trải nghiệm Showroom" as UC_Booking
+  usecase "Đối soát giao dịch VietQR" as UC_Webhook
+  usecase "Quản trị SP, Kho, Đơn, Review, Bảo hành" as UC_AdminOps
+  usecase "Cấu hình TOTP MFA (opt-in)" as UC_MFA
+}
+
+Customer -|> Guest
+Admin -|> Staff
+
+Guest --> UC_Search
+Guest --> UC_Compare
+Guest --> UC_3D
+Guest --> UC_Cart
+Guest --> UC_Voucher
+Guest --> UC_Order
+Guest --> UC_Track
+Guest --> UC_Auth
+Guest --> UC_Reset
+Guest --> UC_Booking
+
+Customer --> UC_CancelReorder
+Customer --> UC_Sessions
+Customer --> UC_WishBis
+Customer --> UC_Review
+Customer --> UC_Return
+
+SePay --> UC_Webhook
+Staff --> UC_AdminOps
+Admin --> UC_MFA
+@enduml

@@ -94,7 +94,7 @@ public sealed class AiCatalogSyncService : IAiCatalogSyncService
             using var scope = _scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
-            var products = await db.Products
+            var productQuery = db.Products
                 .AsNoTracking()
                 .Where(p => p.Status == "ACTIVE" && p.Category.IsActive)
                 .Include(p => p.Category)
@@ -102,8 +102,11 @@ public sealed class AiCatalogSyncService : IAiCatalogSyncService
                 .Include(p => p.Images)
                 .Include(p => p.CustomComponentGroups)
                     .ThenInclude(g => g.Components)
-                .OrderBy(p => p.Slug)
-                .ToListAsync(ct);
+                .OrderBy(p => p.Slug);
+
+            var products = db.Database.IsRelational()
+                ? await productQuery.AsSplitQuery().ToListAsync(ct)
+                : await productQuery.ToListAsync(ct);
 
             var payloadProducts = products.Select(p =>
             {

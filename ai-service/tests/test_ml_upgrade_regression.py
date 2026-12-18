@@ -404,6 +404,109 @@ class MlUpgradeRegressionTests(unittest.TestCase):
         self.assertEqual(hybrid["scoreSaturationRate99"], 0.0)
         self.assertGreater(hybrid["ndcg@3"], legacy["ndcg@3"])
 
+    # ---- Additional TC02 / TC07 / TC10-12 / TC16-28 / TC39-50 / TC69 checks ----
+    def test_tc02_headphone_closed_back_study_no_raw_enum_leakage(self) -> None:
+        with TestClient(app) as client:
+            res = client.post(
+                "/internal/recommend-gear",
+                headers=self.headers,
+                json={
+                    "categorySlug": "tai-nghe",
+                    "gameGenres": ["Study"],
+                    "freeText": "Closed-back",
+                    "budgetVnd": 700_000,
+                },
+            ).json()
+            self.assertEqual(res["resultStatus"], "ok")
+            self.assertEqual(res.get("isFallback"), False)
+            slugs = [item["slug"] for item in res["recommendedProducts"]]
+            self.assertIn("gearvn-arc-studio", slugs)
+            self.assertNotIn("gearvn-arc-01", slugs)
+            summary = res.get("summaryReason", "")
+            self.assertNotIn("Study", summary)
+            self.assertNotIn("Audio", summary)
+            self.assertNotIn("Gaming", summary)
+
+    def test_tc07_tc10_budget_boundaries_and_unlimited_zero_distinction(self) -> None:
+        with TestClient(app) as client:
+            pad = client.post(
+                "/internal/recommend-gear",
+                headers=self.headers,
+                json={"categorySlug": "lot-chuot", "budgetVnd": 1_500_000},
+            ).json()
+            self.assertEqual(pad["resultStatus"], "ok")
+            for item in pad["recommendedProducts"]:
+                self.assertLessEqual(item["actualPrice"], 1_500_000)
+
+            unlimited = client.post(
+                "/internal/recommend-gear",
+                headers=self.headers,
+                json={"categorySlug": "ban-phim-co", "budgetVnd": 0},
+            ).json()
+            self.assertEqual(unlimited["resultStatus"], "ok")
+            self.assertGreaterEqual(len(unlimited["recommendedProducts"]), 1)
+
+    def test_tc17_tc25_build_3d_incompatible_locks_and_non_keyboard_sound(self) -> None:
+        with TestClient(app) as client:
+            conflict = client.post(
+                "/internal/suggest-3d-build",
+                headers=self.headers,
+                json={
+                    "productSlug": "gearvn-k75-pro",
+                    "budgetVnd": 6_000_000,
+                    "optimizationMode": "balanced",
+                    "lockedComponentCodes": ["case-pc", "plate-brass"],
+                },
+            ).json()
+            self.assertEqual(conflict["status"], "incompatible_locks")
+            self.assertEqual(conflict.get("isFallback"), False)
+            self.assertEqual(conflict["builds"], [])
+            self.assertIsNone(conflict["recommendedBuild"])
+            self.assertTrue(
+                set(conflict.get("conflictingComponentCodes", [])) >= {"case-pc", "plate-brass"}
+            )
+
+            arc01 = client.post(
+                "/internal/suggest-3d-build",
+                headers=self.headers,
+                json={
+                    "productSlug": "gearvn-arc-01",
+                    "budgetVnd": 6_000_000,
+                    "optimizationMode": "balanced",
+                    "soundPreference": "Clack",
+                },
+            ).json()
+            self.assertEqual(arc01["status"], "ok")
+            self.assertTrue(len(arc01["builds"]) >= 1)
+            for b in arc01["builds"]:
+                self.assertLessEqual(b["configurationTotal"], 6_000_000)
+
+            non_3d = client.post(
+                "/internal/suggest-3d-build",
+                headers=self.headers,
+                json={"productSlug": "gearvn-arc-studio", "budgetVnd": 2_000_000},
+            ).json()
+            self.assertIn(non_3d["status"], ("unsupported", "unsupported_product", "no_valid_build"))
+
+    def test_tc39_tc41_vietnamese_nlp_and_8k_49g_false_budget_trap(self) -> None:
+        with TestClient(app) as client:
+            res = client.post(
+                "/internal/chat",
+                headers=self.headers,
+                json={"message": "Chuột không dây 8K 49g dưới 1 triệu", "history": []},
+            ).json()
+            self.assertEqual(res.get("isFallback"), False)
+            self.assertEqual(res["extractedCriteria"].get("categorySlug"), "chuot-gaming")
+            self.assertEqual(res["extractedCriteria"].get("budgetVnd"), 1_000_000)
+
+            q = client.post(
+                "/internal/chat",
+                headers=self.headers,
+                json={"message": "Chuot nhe choi Valorant duoi 1 cu", "history": []},
+            ).json()
+            self.assertEqual(q["extractedCriteria"].get("categorySlug"), "chuot-gaming")
+            self.assertEqual(q["extractedCriteria"].get("budgetVnd"), 1_000_000)
+
 
 if __name__ == "__main__":
     unittest.main()

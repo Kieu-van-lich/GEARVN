@@ -293,6 +293,29 @@ export function AiAdvisorDialog({
   };
 
   const isBundleMode = categorySlug === "__bundle__";
+  const hasCategoryStep =
+    categorySlug === "ban-phim-co" ||
+    categorySlug === "chuot-gaming" ||
+    categorySlug === "tai-nghe" ||
+    categorySlug === "lot-chuot" ||
+    categorySlug === "gia-do-laptop";
+  const budgetStepNumber = hasCategoryStep ? 4 : 3;
+
+  const handleResetCriteria = () => {
+    abortRef.current?.abort();
+    setIsLoading(false);
+    setCategorySlug("");
+    setGameGenres([]);
+    setGripStyle("");
+    setSoundPreference("");
+    setExtraTrait("");
+    setPreferredColor("");
+    setBudgetUnlimited(true);
+    setBudgetVnd(1_500_000);
+    setResult(null);
+    setError(null);
+    setLastSubmittedKey("");
+  };
 
   const categoryCards: { slug: string; name: string }[] = [
     { slug: "", name: "Tất cả thiết bị" },
@@ -631,24 +654,34 @@ export function AiAdvisorDialog({
                         </section>
                       )}
 
-                      {/* Step 4: Budget (adaptive range + input + quick presets + unlimited) */}
+                      {/* Step 4 (or 3 when category-specific step is hidden): Budget (sequential numbering BUG 13 fix!) */}
                       <section className="space-y-2.5 rounded-2xl border border-[#DEDBD5] bg-white p-3.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <p className="text-xs font-bold uppercase tracking-wide text-[#69655F]">
-                            4. Ngân sách tối đa
+                            {budgetStepNumber}. Ngân sách tối đa
                           </p>
-                          <button
-                            type="button"
-                            data-testid="ai-budget-unlimited-toggle"
-                            onClick={() => setBudgetUnlimited((v) => !v)}
-                            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors ${
-                              budgetUnlimited
-                                ? "border-[#BB4024] bg-[#FFF5EF] text-[#BB4024]"
-                                : "border-[#DEDBD5] bg-[#F7F6F3] text-[#69655F]"
-                            }`}
-                          >
-                            {budgetUnlimited ? "✓ Không giới hạn" : "Không giới hạn"}
-                          </button>
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              data-testid="ai-reset-criteria-btn"
+                              onClick={handleResetCriteria}
+                              className="rounded-full border border-[#DEDBD5] bg-[#F7F6F3] px-2.5 py-0.5 text-[11px] font-medium text-[#69655F] hover:text-[#1A1917]"
+                            >
+                              Đặt lại
+                            </button>
+                            <button
+                              type="button"
+                              data-testid="ai-budget-unlimited-toggle"
+                              onClick={() => setBudgetUnlimited((v) => !v)}
+                              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition-colors ${
+                                budgetUnlimited
+                                  ? "border-[#BB4024] bg-[#FFF5EF] text-[#BB4024]"
+                                  : "border-[#DEDBD5] bg-[#F7F6F3] text-[#69655F]"
+                              }`}
+                            >
+                              {budgetUnlimited ? "✓ Không giới hạn" : "Không giới hạn"}
+                            </button>
+                          </div>
                         </div>
 
                         {!budgetUnlimited ? (
@@ -925,6 +958,14 @@ export function AiAdvisorDialog({
                         data-testid="ai-results-list"
                         className={`space-y-3.5 transition-opacity ${isStaleResult ? "opacity-60" : "opacity-100"}`}
                       >
+                        {(result.isFallback || result.source === "mock-rule-v1") && (
+                          <div
+                            data-testid="ai-fallback-notice"
+                            className="rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs text-amber-900"
+                          >
+                            Hệ thống đang sử dụng gợi ý dự phòng dựa trên thông tin sản phẩm hiện có.
+                          </div>
+                        )}
                         <div className="rounded-2xl border border-[#DEDBD5] bg-white px-4 py-3">
                           <p className="text-sm font-semibold text-[#1A1917]">
                             {result.summaryReason}

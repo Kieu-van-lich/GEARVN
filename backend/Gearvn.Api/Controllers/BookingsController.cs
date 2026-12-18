@@ -28,6 +28,11 @@ public class BookingsController : ControllerBase
         [FromQuery] Guid? showroomId,
         CancellationToken ct)
     {
+        if (stationId == Guid.Empty)
+        {
+            return NotFound(new { error = "Không tìm thấy khu vực trải nghiệm." });
+        }
+
         var targetDate = date ?? DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7));
         var availability = await _bookingService.GetAvailabilityAsync(stationId, targetDate, showroomId, ct);
         if (availability is null)
@@ -69,6 +74,7 @@ public class BookingsController : ControllerBase
     [HttpGet("my")]
     [Authorize]
     [ProducesResponseType(typeof(List<BookingDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> GetMyBookings(CancellationToken ct)
     {
         var userId = GetCurrentUserIdOrNull();

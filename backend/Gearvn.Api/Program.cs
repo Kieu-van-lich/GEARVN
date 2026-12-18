@@ -1,4 +1,6 @@
 using System.Text;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.RateLimiting;
 using Gearvn.Api.Middleware;
 using Gearvn.Api.Services;
 using Gearvn.Core.Interfaces;
@@ -51,15 +53,24 @@ builder.Services.AddSwaggerGen(options =>
 
 // Auth, JWT & Google OAuth services
 builder.Services.AddSingleton<IJwtTokenService, JwtTokenService>();
+builder.Services.AddSingleton<ISandboxEmailStore, InMemorySandboxEmailStore>();
+builder.Services.AddScoped<IEmailSender>(sp => new EmailSenderService(
+    sp.GetRequiredService<IConfiguration>(),
+    sp.GetRequiredService<ISandboxEmailStore>(),
+    sp.GetRequiredService<ILogger<EmailSenderService>>(),
+    builder.Environment.EnvironmentName));
 builder.Services.AddScoped<IGoogleTokenValidator, GoogleTokenValidator>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 
 // Catalog & Contract-First AI Advisor services
+builder.Services.AddMemoryCache();
+builder.Services.AddSingleton<ICatalogCacheInvalidator, MemoryCatalogCacheInvalidator>();
 builder.Services.AddScoped<ICatalogService, CatalogService>();
 builder.Services.AddSingleton<AiObservabilityStore>();
 builder.Services.AddSingleton<IAiCatalogSyncService, AiCatalogSyncService>();
 builder.Services.AddHostedService<AiCatalogSyncHostedService>();
 builder.Services.AddScoped<MockAiAdvisorService>();
+builder.Services.AddSingleton<AiServiceCircuitBreaker>();
 var useRemoteAi = builder.Configuration.GetValue<bool>("AiService:UseRemote");
 if (useRemoteAi)
 {
@@ -73,6 +84,7 @@ else
 // Commerce, Checkout & SePay VietQR Webhook services
 builder.Services.AddScoped<ICartService, CartService>();
 builder.Services.AddScoped<IVoucherService, VoucherService>();
+builder.Services.AddSingleton<IOrderTrackingTokenService, OrderTrackingTokenService>();
 builder.Services.AddScoped<IOrderService, OrderService>();
 builder.Services.AddScoped<ISepayPaymentService, SepayPaymentService>();
 
@@ -126,7 +138,8 @@ builder.Services.AddHttpClient("AiService", client =>
     {
         client.BaseAddress = new Uri(aiBaseUrl.TrimEnd('/') + "/");
     }
-    client.Timeout = TimeSpan.FromSeconds(25);
+    var timeoutSeconds = Math.Clamp(builder.Configuration.GetValue<int?>("AiService:TimeoutSeconds") ?? 25, 2, 60);
+    client.Timeout = TimeSpan.FromSeconds(timeoutSeconds);
 
     var aiApiKey = builder.Configuration["AiService:ApiKey"];
     if (!string.IsNullOrWhiteSpace(aiApiKey))
@@ -161,6 +174,67 @@ else
 }
 
 builder.Services.AddAuthorization();
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
+    {
+        var clientKey = context.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: clientKey,
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 300,
+                Window = TimeSpan.FromMinutes(1),
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0
+            });
+    });
+
+    options.AddPolicy("order-tracking", context =>
+    {
+        var clientKey = $"track:{context.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: clientKey,
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 60,
+                Window = TimeSpan.FromMinutes(1),
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0
+            });
+    });
+
+    options.AddPolicy("payment-polling", context =>
+    {
+        var clientKey = $"poll:{context.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: clientKey,
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 240,
+                Window = TimeSpan.FromMinutes(1),
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0
+            });
+    });
+
+    options.AddPolicy("auth-sensitive", context =>
+    {
+        var isTesting = builder.Environment.IsEnvironment("Testing");
+        var clientKey = $"auth:{context.Connection.RemoteIpAddress?.ToString() ?? "unknown"}";
+        return RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: clientKey,
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = isTesting ? 200 : 12,
+                Window = TimeSpan.FromMinutes(1),
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0
+            });
+    });
+});
 
 if (builder.Environment.IsDevelopment() &&
     builder.Configuration.GetValue<bool>("LocalDevLauncher:Enabled"))
@@ -198,8 +272,49 @@ if (app.Environment.IsDevelopment() &&
             "Khong the tu dong Migrate/Seed SQL Server. Kiem tra dich vu MSSQLSERVER hoac ConnectionStrings:DefaultConnection.");
     }
 }
+else if (!app.Environment.IsDevelopment() &&
+         app.Configuration.GetValue("Database:AutoMigrateOnStartup", true))
+{
+    using var scope = app.Services.CreateScope();
+    var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+    var logger = scope.ServiceProvider.GetRequiredService<ILoggerFactory>().CreateLogger("GearvnDbAutoMigrate");
+    if (db.Database.IsRelational())
+    {
+        try
+        {
+            var pending = (await db.Database.GetPendingMigrationsAsync()).ToList();
+            if (pending.Count > 0)
+            {
+                logger.LogInformation(
+                    "Applying {Count} pending EF Core migration(s): {Migrations}",
+                    pending.Count,
+                    string.Join(", ", pending));
+                await db.Database.MigrateAsync();
+                logger.LogInformation("EF Core database migrations completed successfully.");
+            }
+            else
+            {
+                logger.LogInformation("No pending EF Core database migrations.");
+            }
+        }
+        catch (Exception ex)
+        {
+            logger.LogCritical(
+                ex,
+                "Production EF Core migration failed. Aborting startup so previous healthy deployment remains active.");
+            throw;
+        }
+    }
+}
 
-app.UseMiddleware<GlobalExceptionMiddleware>();
+app.UseMiddleware<RequestObservabilityAndExceptionMiddleware>();
+app.Use(async (context, next) =>
+{
+    context.Response.Headers.TryAdd("X-Content-Type-Options", "nosniff");
+    context.Response.Headers.TryAdd("X-Frame-Options", "DENY");
+    context.Response.Headers.TryAdd("Referrer-Policy", "strict-origin-when-cross-origin");
+    await next();
+});
 app.UseResponseCompression();
 
 if (app.Environment.IsDevelopment())
@@ -209,6 +324,7 @@ if (app.Environment.IsDevelopment())
 }
 
 app.UseCors("FrontendCors");
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 

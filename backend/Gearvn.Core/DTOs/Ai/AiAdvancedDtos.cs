@@ -19,6 +19,7 @@ public sealed class AiChatResponse
     public string Source { get; set; } = string.Empty;
     public string? ModelVersion { get; set; }
     public string? CatalogVersion { get; set; }
+    public bool IsFallback { get; set; }
     public string? RecommendationId { get; set; }
     public string Intent { get; set; } = "unknown";
     public string? ResultStatus { get; set; }
@@ -85,6 +86,7 @@ public sealed class AiSuggest3DBuildResponse
     public string Source { get; set; } = string.Empty;
     public string? ModelVersion { get; set; }
     public string? CatalogVersion { get; set; }
+    public bool IsFallback { get; set; }
     public string Status { get; set; } = "ok";
     public string ProductSlug { get; set; } = string.Empty;
     public string? ProductName { get; set; }
@@ -94,6 +96,7 @@ public sealed class AiSuggest3DBuildResponse
     public List<AiOptimizedBuildDto> Builds { get; set; } = [];
     public AiOptimizedBuildDto? UpgradeBuild { get; set; }
     public long? MinRequiredBudget { get; set; }
+    public List<string> ConflictingComponentCodes { get; set; } = [];
 }
 
 public sealed class AiRelatedProductsRequest
@@ -129,6 +132,7 @@ public sealed class AiRelatedProductsResponse
     public string Source { get; set; } = string.Empty;
     public string? ModelVersion { get; set; }
     public string? CatalogVersion { get; set; }
+    public bool IsFallback { get; set; }
     public string BaseProductSlug { get; set; } = string.Empty;
     public string SectionLabel { get; set; } = string.Empty;
     public List<AiRelatedProductItemDto> Items { get; set; } = [];
@@ -198,6 +202,7 @@ public sealed class AiSetupBundleResponse
     public string Source { get; set; } = string.Empty;
     public string? ModelVersion { get; set; }
     public string? CatalogVersion { get; set; }
+    public bool IsFallback { get; set; }
     public string Status { get; set; } = "ok";
     public long TotalBudgetVnd { get; set; }
     public long? MinRequiredBudget { get; set; }

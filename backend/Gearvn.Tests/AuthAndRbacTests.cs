@@ -398,6 +398,95 @@ public class AuthAndRbacTests
         }
     }
 
+    [Fact]
+    public async Task AuthSecurity_WeakPassword_ForgotReset_RefreshRotationReuse_SessionsAndLockout()
+    {
+        using var factory = new GearvnAuthWebApplicationFactory();
+        using var client = factory.CreateClient();
+
+        // 1. Weak password rejected
+        var weakResp = await client.PostAsJsonAsync("/api/auth/register",
+            MakeRegister("weak@gearvn.vn", "12345678", "Weak User"));
+        Assert.Equal(HttpStatusCode.BadRequest, weakResp.StatusCode);
+
+        // 2. Valid register returns refresh token + session id
+        var regResp = await client.PostAsJsonAsync("/api/auth/register",
+            MakeRegister("sec@gearvn.vn", "StrongPass1!", "Security User"));
+        Assert.Equal(HttpStatusCode.Created, regResp.StatusCode);
+        var auth1 = await regResp.Content.ReadFromJsonAsync<AuthResponse>(JsonOptions);
+        Assert.NotNull(auth1);
+        Assert.False(string.IsNullOrWhiteSpace(auth1.RefreshToken));
+
+        // 3. Refresh token rotation works & reusing OLD refresh token triggers TOKEN_REUSE_DETECTED
+        var refreshResp = await client.PostAsJsonAsync("/api/auth/refresh",
+            new RefreshTokenRequest { RefreshToken = auth1.RefreshToken! });
+        Assert.Equal(HttpStatusCode.OK, refreshResp.StatusCode);
+        var auth2 = await refreshResp.Content.ReadFromJsonAsync<AuthResponse>(JsonOptions);
+        Assert.NotNull(auth2);
+        Assert.NotEqual(auth1.RefreshToken, auth2.RefreshToken);
+
+        var reuseResp = await client.PostAsJsonAsync("/api/auth/refresh",
+            new RefreshTokenRequest { RefreshToken = auth1.RefreshToken! });
+        Assert.Equal(HttpStatusCode.Unauthorized, reuseResp.StatusCode);
+        Assert.Contains("TOKEN_REUSE_DETECTED", await reuseResp.Content.ReadAsStringAsync());
+
+        // 4. Re-login creates fresh session, list sessions, revoke, logout-all
+        var loginResp = await client.PostAsJsonAsync("/api/auth/login",
+            MakeLogin("sec@gearvn.vn", "StrongPass1!"));
+        var auth3 = await loginResp.Content.ReadFromJsonAsync<AuthResponse>(JsonOptions);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth3!.AccessToken);
+        using (var sessReq = new HttpRequestMessage(HttpMethod.Get, "/api/auth/sessions"))
+        {
+            sessReq.Headers.Add("X-Refresh-Token", auth3.RefreshToken);
+            var sessResp = await client.SendAsync(sessReq);
+            Assert.Equal(HttpStatusCode.OK, sessResp.StatusCode);
+            var sessions = await sessResp.Content.ReadFromJsonAsync<List<UserSessionDto>>(JsonOptions);
+            Assert.NotNull(sessions);
+            Assert.Contains(sessions, s => s.IsCurrent);
+        }
+
+        // 5. Forgot password -> sandbox email -> Reset password (single-use + revokes sessions)
+        var sandbox = factory.Services.GetRequiredService<ISandboxEmailStore>();
+        sandbox.Clear();
+        var forgotResp = await client.PostAsJsonAsync("/api/auth/forgot-password",
+            new ForgotPasswordRequest { Email = "sec@gearvn.vn" });
+        Assert.Equal(HttpStatusCode.OK, forgotResp.StatusCode);
+        var resetMail = sandbox.GetRecent("sec@gearvn.vn").FirstOrDefault(m => !string.IsNullOrWhiteSpace(m.ActionToken));
+        Assert.NotNull(resetMail);
+
+        var resetResp = await client.PostAsJsonAsync("/api/auth/reset-password",
+            new ResetPasswordRequest { Token = resetMail!.ActionToken!, NewPassword = "NewStrongPass2!" });
+        Assert.Equal(HttpStatusCode.OK, resetResp.StatusCode);
+
+        // Token cannot be reused
+        var resetReuse = await client.PostAsJsonAsync("/api/auth/reset-password",
+            new ResetPasswordRequest { Token = resetMail.ActionToken!, NewPassword = "AnotherPass3!" });
+        Assert.Equal(HttpStatusCode.BadRequest, resetReuse.StatusCode);
+
+        // Old refresh token revoked after password reset
+        var oldRefAfterReset = await client.PostAsJsonAsync("/api/auth/refresh",
+            new RefreshTokenRequest { RefreshToken = auth3.RefreshToken! });
+        Assert.Equal(HttpStatusCode.Unauthorized, oldRefAfterReset.StatusCode);
+
+        // New password succeeds
+        var loginNew = await client.PostAsJsonAsync("/api/auth/login",
+            MakeLogin("sec@gearvn.vn", "NewStrongPass2!"));
+        Assert.Equal(HttpStatusCode.OK, loginNew.StatusCode);
+
+        // 6. Locked account is rejected
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var u = await db.Users.SingleAsync(x => x.Email == "sec@gearvn.vn");
+            u.IsLocked = true;
+            await db.SaveChangesAsync();
+        }
+        var lockedLogin = await client.PostAsJsonAsync("/api/auth/login",
+            MakeLogin("sec@gearvn.vn", "NewStrongPass2!"));
+        Assert.Equal(HttpStatusCode.Forbidden, lockedLogin.StatusCode);
+        Assert.Contains("ACCOUNT_LOCKED", await lockedLogin.Content.ReadAsStringAsync());
+    }
+
     private static RegisterRequest MakeRegister(string email, string password, string fullName, string? phone = null) => new()
     {
         Email = email,

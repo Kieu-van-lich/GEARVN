@@ -7,5 +7,7 @@ public class CartDto
     public List<CartItemDto> Items { get; set; } = [];
     public int TotalQuantity { get; set; }
     public long Subtotal { get; set; }
+    public bool HasUnavailableItems { get; set; }
+    public List<string> Warnings { get; set; } = [];
     public DateTime UpdatedAt { get; set; }
 }

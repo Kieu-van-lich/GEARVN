@@ -24,6 +24,31 @@ interface AiRecommendationCardProps {
   onNavigate?: () => void;
 }
 
+const FRIENDLY_NAMES_BY_SLUG: Record<string, string> = {
+  "gearvn-k75-pro": "GEARVN K-75 CNC Custom",
+  "gearvn-k65-he": "GEARVN K-65 Hall Effect",
+  "gearvn-m1-pro": "GEARVN M1 Pro 8K",
+  "gearvn-m2-ergo": "GEARVN M2 Ergo Pro",
+  "gearvn-arc-01": "GEARVN ARC-01 Titanium",
+  "gearvn-arc-studio": "GEARVN Studio Planar Closed",
+  "gearvn-pad-obsidian": "Lót chuột GEARVN Obsidian Control XL",
+  "gearvn-pad-speed": "Lót chuột Kính GEARVN Glass Speed",
+  "gearvn-stand-cnc": "Giá đỡ Laptop GEARVN Aluminum CNC",
+  "gearvn-stand-fold": "Giá đỡ Laptop GEARVN Slim Fold",
+};
+
+function resolveFriendlyProductName(item: RecommendedProductDto): string {
+  const cleanName = item.productName?.trim();
+  if (cleanName && !/^[a-z0-9-]+$/i.test(cleanName)) {
+    return cleanName;
+  }
+  return (
+    FRIENDLY_NAMES_BY_SLUG[item.slug?.toLowerCase() ?? ""] ||
+    cleanName ||
+    "Sản phẩm GEARVN Atelier"
+  );
+}
+
 export function AiRecommendationCard({
   item,
   rankIndex,
@@ -35,7 +60,7 @@ export function AiRecommendationCard({
   budgetVnd,
   onNavigate,
 }: AiRecommendationCardProps) {
-  const displayName = item.productName || item.slug;
+  const displayName = resolveFriendlyProductName(item);
   const imageUrl =
     getFallbackProductImage(item.slug, item.imageUrl) || "/images/products/placeholder-gear.svg";
   const matchLabel =

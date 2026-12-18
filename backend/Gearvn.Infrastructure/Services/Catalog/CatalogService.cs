@@ -1,9 +1,13 @@
 using System.Globalization;
+using System.Linq.Expressions;
 using System.Text.Json;
 using Gearvn.Core.DTOs.Catalog;
+using Gearvn.Core.Entities;
 using Gearvn.Core.Interfaces;
+using Gearvn.Core.Validation;
 using Gearvn.Infrastructure.Data;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 
 namespace Gearvn.Infrastructure.Services.Catalog;
 
@@ -11,14 +15,27 @@ public class CatalogService : ICatalogService
 {
     private const string ActiveStatus = "ACTIVE";
     private readonly AppDbContext _db;
+    private readonly IMemoryCache? _cache;
+    private readonly ICatalogCacheInvalidator? _cacheInvalidator;
 
-    public CatalogService(AppDbContext db)
+    public CatalogService(
+        AppDbContext db,
+        IMemoryCache? cache = null,
+        ICatalogCacheInvalidator? cacheInvalidator = null)
     {
         _db = db;
+        _cache = cache;
+        _cacheInvalidator = cacheInvalidator;
     }
 
     public async Task<List<CategoryDto>> GetCategoriesAsync(CancellationToken ct = default)
     {
+        var cacheKey = $"cat:v{_cacheInvalidator?.Version ?? 0}:all";
+        if (_cache is not null && _cache.TryGetValue(cacheKey, out List<CategoryDto>? cached) && cached is not null)
+        {
+            return cached;
+        }
+
         var categories = await _db.Categories
             .AsNoTracking()
             .Where(c => c.IsActive)
@@ -33,7 +50,7 @@ public class CatalogService : ICatalogService
             .Select(g => new { CategoryId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.CategoryId, x => x.Count, ct);
 
-        return categories.Select(c => new CategoryDto
+        var result = categories.Select(c => new CategoryDto
         {
             Id = c.Id,
             Name = c.Name,
@@ -44,12 +61,30 @@ public class CatalogService : ICatalogService
             SortOrder = c.SortOrder,
             ProductCount = productCounts.GetValueOrDefault(c.Id, 0)
         }).ToList();
+
+        _cache?.Set(cacheKey, result, TimeSpan.FromMinutes(5));
+        return result;
     }
 
     public async Task<PagedResult<ProductSummaryDto>> GetProductsAsync(ProductListQuery query, CancellationToken ct = default)
     {
         var page = query.Page < 1 ? 1 : query.Page;
         var pageSize = Math.Clamp(query.PageSize, 1, 50);
+
+        var specsKey = query.Specs is { Count: > 0 }
+            ? string.Join(";", query.Specs.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase).Select(kv => $"{kv.Key}={kv.Value}"))
+            : "";
+        var listCacheKey = $"prod:v{_cacheInvalidator?.Version ?? 0}:{query.CategorySlug}:{query.Brand}:{query.Search}:{query.MinPrice}:{query.MaxPrice}:{query.Customizable3D}:{query.Experienceable}:{query.InStockOnly}:{query.MaxWeightG}:{query.SortBy}:{page}:{pageSize}:{specsKey}";
+        if (_cache is not null && _cache.TryGetValue(listCacheKey, out PagedResult<ProductSummaryDto>? cachedPage) && cachedPage is not null)
+        {
+            return cachedPage;
+        }
+
+        // Lazily populate SearchNormalized for any legacy/test-seeded active products missing it
+        if (!string.IsNullOrWhiteSpace(query.Search))
+        {
+            await EnsureSearchNormalizedBackfilledAsync(ct);
+        }
 
         var dbQuery = _db.Products
             .AsNoTracking()
@@ -61,16 +96,29 @@ public class CatalogService : ICatalogService
             dbQuery = dbQuery.Where(p => p.Category.Slug.ToLower() == catSlug);
         }
 
+        if (!string.IsNullOrWhiteSpace(query.Brand))
+        {
+            var brandLower = query.Brand.Trim().ToLowerInvariant();
+            dbQuery = dbQuery.Where(p => p.Brand.ToLower() == brandLower);
+        }
+
+        // Price filter against effective active variant price (falling back to BasePrice if no active variants)
         if (query.MinPrice.HasValue)
         {
             var minPrice = query.MinPrice.Value;
-            dbQuery = dbQuery.Where(p => p.BasePrice >= minPrice);
+            dbQuery = dbQuery.Where(p =>
+                p.Variants.Any(v => v.IsActive)
+                    ? p.Variants.Any(v => v.IsActive && (v.PriceOverride ?? p.BasePrice) >= minPrice)
+                    : p.BasePrice >= minPrice);
         }
 
         if (query.MaxPrice.HasValue)
         {
             var maxPrice = query.MaxPrice.Value;
-            dbQuery = dbQuery.Where(p => p.BasePrice <= maxPrice);
+            dbQuery = dbQuery.Where(p =>
+                p.Variants.Any(v => v.IsActive)
+                    ? p.Variants.Any(v => v.IsActive && (v.PriceOverride ?? p.BasePrice) <= maxPrice)
+                    : p.BasePrice <= maxPrice);
         }
 
         if (query.Customizable3D.HasValue)
@@ -85,7 +133,120 @@ public class CatalogService : ICatalogService
             dbQuery = dbQuery.Where(p => p.IsExperienceable == exp);
         }
 
-        var rows = await dbQuery
+        if (query.InStockOnly == true)
+        {
+            dbQuery = dbQuery.Where(p => p.Variants.Any(v => v.IsActive && v.StockQty > 0));
+        }
+
+        var isRelational = _db.Database.IsRelational();
+        if (isRelational && query.MaxWeightG.HasValue)
+        {
+            var maxW = query.MaxWeightG.Value;
+            dbQuery = dbQuery.Where(p => p.SpecWeightG != null && p.SpecWeightG <= maxW);
+        }
+
+        var normalizedSearch = VietnameseSearchNormalizer.Normalize(query.Search);
+        var compactSearch = VietnameseSearchNormalizer.Compact(query.Search);
+        var rawSearchLower = query.Search?.Trim().ToLowerInvariant() ?? string.Empty;
+        var primaryCategoryIntent = VietnameseSearchNormalizer.ResolvePrimaryCategoryIntent(normalizedSearch);
+
+        if (!string.IsNullOrEmpty(normalizedSearch))
+        {
+            var expandedTerms = VietnameseSearchNormalizer.ExpandQueryTerms(normalizedSearch);
+            dbQuery = dbQuery.Where(BuildSearchPredicate(expandedTerms, compactSearch, rawSearchLower));
+        }
+
+        var sortKey = query.SortBy?.Trim().ToLowerInvariant() ?? "featured";
+        var requiresInMemorySpecs = query.Specs.Count > 0 || (!isRelational && query.MaxWeightG.HasValue);
+
+        if (!requiresInMemorySpecs)
+        {
+            var orderedQuery = ApplyStableOrdering(dbQuery, sortKey, normalizedSearch, compactSearch, rawSearchLower, primaryCategoryIntent);
+
+            var totalItems = await orderedQuery.CountAsync(ct);
+            var totalPages = totalItems == 0 ? 0 : (int)Math.Ceiling(totalItems / (double)pageSize);
+
+            var projected = await orderedQuery
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .Select(p => new
+                {
+                    p.Id,
+                    p.Name,
+                    p.Slug,
+                    p.Brand,
+                    CategorySlug = p.Category.Slug,
+                    CategoryName = p.Category.Name,
+                    p.BasePrice,
+                    p.ShortDesc,
+                    p.SpecsJson,
+                    p.IsCustomizable3D,
+                    p.IsExperienceable,
+                    p.Model3DType,
+                    p.Model3DUrl,
+                    Variants = p.Variants
+                        .Where(v => v.IsActive)
+                        .OrderBy(v => v.PriceOverride ?? p.BasePrice)
+                        .ThenBy(v => v.Name)
+                        .Select(v => new ProductVariantSwatchDto
+                        {
+                            Id = v.Id,
+                            VariantCode = v.VariantCode,
+                            Name = v.Name,
+                            SwatchPrimary = v.SwatchPrimary,
+                            SwatchAccent = v.SwatchAccent,
+                            EffectivePrice = v.PriceOverride ?? p.BasePrice,
+                            StockQty = v.StockQty
+                        })
+                        .ToList(),
+                    PrimaryImageUrl = p.Images
+                        .OrderByDescending(i => i.IsPrimary)
+                        .ThenBy(i => i.SortOrder)
+                        .Select(i => i.Url)
+                        .FirstOrDefault(),
+                    TotalStockQty = p.Variants.Where(v => v.IsActive).Sum(v => (int?)v.StockQty) ?? 0,
+                    ReviewCount = p.Reviews.Count(),
+                    AverageRating = p.Reviews.Any() ? p.Reviews.Average(r => (double)r.Rating) : 0.0
+                })
+                .ToListAsync(ct);
+
+            var dtoItems = projected.Select(p => new ProductSummaryDto
+            {
+                Id = p.Id,
+                Name = p.Name,
+                Slug = p.Slug,
+                Brand = p.Brand,
+                CategorySlug = p.CategorySlug,
+                CategoryName = p.CategoryName,
+                BasePrice = p.BasePrice,
+                ShortDesc = p.ShortDesc,
+                SpecsJson = p.SpecsJson,
+                IsCustomizable3D = p.IsCustomizable3D,
+                IsExperienceable = p.IsExperienceable,
+                Model3DType = p.Model3DType,
+                Model3DUrl = p.Model3DUrl,
+                PrimaryImageUrl = p.PrimaryImageUrl,
+                TotalStockQty = p.TotalStockQty,
+                AverageRating = p.ReviewCount > 0 ? Math.Round(p.AverageRating, 2) : 0.0,
+                ReviewCount = p.ReviewCount,
+                Variants = p.Variants
+            }).ToList();
+
+            var pagedResult = new PagedResult<ProductSummaryDto>
+            {
+                Items = dtoItems,
+                Page = page,
+                PageSize = pageSize,
+                TotalItems = totalItems,
+                TotalPages = totalPages
+            };
+            _cache?.Set(listCacheKey, pagedResult, TimeSpan.FromSeconds(60));
+            return pagedResult;
+        }
+
+        // Spec JSON path (arbitrary key-value specs filtering)
+        var candidateOrdered = ApplyStableOrdering(dbQuery, sortKey, normalizedSearch, compactSearch, rawSearchLower, primaryCategoryIntent);
+        var specRows = await candidateOrdered
             .Select(p => new
             {
                 p.Id,
@@ -101,7 +262,6 @@ public class CatalogService : ICatalogService
                 p.IsExperienceable,
                 p.Model3DType,
                 p.Model3DUrl,
-                p.CreatedAt,
                 Variants = p.Variants
                     .Where(v => v.IsActive)
                     .OrderBy(v => v.PriceOverride ?? p.BasePrice)
@@ -126,53 +286,18 @@ public class CatalogService : ICatalogService
             })
             .ToListAsync(ct);
 
-        if (!string.IsNullOrWhiteSpace(query.Brand))
-        {
-            var brand = query.Brand.Trim();
-            rows = rows.Where(p => string.Equals(p.Brand, brand, StringComparison.OrdinalIgnoreCase)).ToList();
-        }
+        var filtered = specRows
+            .Where(p => MatchesSpecs(p.SpecsJson, query.MaxWeightG, query.Specs))
+            .ToList();
 
-        if (!string.IsNullOrWhiteSpace(query.Search))
-        {
-            var search = query.Search.Trim();
-            rows = rows.Where(p =>
-                p.Name.Contains(search, StringComparison.OrdinalIgnoreCase) ||
-                p.Brand.Contains(search, StringComparison.OrdinalIgnoreCase) ||
-                p.Slug.Contains(search, StringComparison.OrdinalIgnoreCase) ||
-                (!string.IsNullOrEmpty(p.ShortDesc) && p.ShortDesc.Contains(search, StringComparison.OrdinalIgnoreCase)))
-                .ToList();
-        }
-
-        if (query.InStockOnly == true)
-        {
-            rows = rows.Where(p => p.Variants.Sum(v => v.StockQty) > 0).ToList();
-        }
-
-        if (query.MaxWeightG.HasValue || query.Specs.Count > 0)
-        {
-            rows = rows.Where(p => MatchesSpecs(p.SpecsJson, query.MaxWeightG, query.Specs)).ToList();
-        }
-
-        var sortKey = query.SortBy?.Trim().ToLowerInvariant() ?? "featured";
-        var ordered = sortKey switch
-        {
-            "price_asc" => rows.OrderBy(p => p.BasePrice).ThenBy(p => p.Name, StringComparer.Ordinal),
-            "price_desc" => rows.OrderByDescending(p => p.BasePrice).ThenBy(p => p.Name, StringComparer.Ordinal),
-            "newest" => rows.OrderByDescending(p => p.CreatedAt).ThenBy(p => p.Name, StringComparer.Ordinal),
-            _ => rows.OrderByDescending(p => p.IsCustomizable3D).ThenBy(p => p.CreatedAt).ThenBy(p => p.Name, StringComparer.Ordinal)
-        };
-
-        var totalItems = rows.Count;
-        var totalPages = totalItems == 0 ? 0 : (int)Math.Ceiling(totalItems / (double)pageSize);
-
-        var items = ordered
+        var specTotal = filtered.Count;
+        var specTotalPages = specTotal == 0 ? 0 : (int)Math.Ceiling(specTotal / (double)pageSize);
+        var pageItems = filtered
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .Select(p =>
             {
-                var reviewCount = p.ReviewRatings.Count;
-                var avgRating = reviewCount > 0 ? Math.Round(p.ReviewRatings.Average(), 2) : 0.0;
-
+                var rCount = p.ReviewRatings.Count;
                 return new ProductSummaryDto
                 {
                     Id = p.Id,
@@ -190,8 +315,8 @@ public class CatalogService : ICatalogService
                     Model3DUrl = p.Model3DUrl,
                     PrimaryImageUrl = p.PrimaryImageUrl,
                     TotalStockQty = p.Variants.Sum(v => v.StockQty),
-                    AverageRating = avgRating,
-                    ReviewCount = reviewCount,
+                    AverageRating = rCount > 0 ? Math.Round(p.ReviewRatings.Average(), 2) : 0.0,
+                    ReviewCount = rCount,
                     Variants = p.Variants
                 };
             })
@@ -199,12 +324,163 @@ public class CatalogService : ICatalogService
 
         return new PagedResult<ProductSummaryDto>
         {
-            Items = items,
+            Items = pageItems,
             Page = page,
             PageSize = pageSize,
-            TotalItems = totalItems,
-            TotalPages = totalPages
+            TotalItems = specTotal,
+            TotalPages = specTotalPages
         };
+    }
+
+    private static IOrderedQueryable<Product> ApplyStableOrdering(
+        IQueryable<Product> query,
+        string sortKey,
+        string normalizedSearch,
+        string compactSearch,
+        string rawSearchLower,
+        string primaryCategoryIntent)
+    {
+        if (sortKey == "price_asc")
+        {
+            return query
+                .OrderBy(p => p.Variants.Any(v => v.IsActive && v.PriceOverride == null)
+                    ? (p.Variants.Where(v => v.IsActive && v.PriceOverride != null).Min(v => v.PriceOverride) < p.BasePrice
+                        ? p.Variants.Where(v => v.IsActive && v.PriceOverride != null).Min(v => v.PriceOverride) ?? p.BasePrice
+                        : p.BasePrice)
+                    : (p.Variants.Where(v => v.IsActive).Min(v => v.PriceOverride) ?? p.BasePrice))
+                .ThenBy(p => p.Name)
+                .ThenBy(p => p.Id);
+        }
+
+        if (sortKey == "price_desc")
+        {
+            return query
+                .OrderByDescending(p => p.Variants.Any(v => v.IsActive && v.PriceOverride == null)
+                    ? (p.Variants.Where(v => v.IsActive && v.PriceOverride != null).Min(v => v.PriceOverride) < p.BasePrice
+                        ? p.Variants.Where(v => v.IsActive && v.PriceOverride != null).Min(v => v.PriceOverride) ?? p.BasePrice
+                        : p.BasePrice)
+                    : (p.Variants.Where(v => v.IsActive).Min(v => v.PriceOverride) ?? p.BasePrice))
+                .ThenBy(p => p.Name)
+                .ThenBy(p => p.Id);
+        }
+
+        if (sortKey == "newest")
+        {
+            return query
+                .OrderByDescending(p => p.CreatedAt)
+                .ThenBy(p => p.Name)
+                .ThenBy(p => p.Id);
+        }
+
+        // Featured / Relevance ordering
+        if (!string.IsNullOrEmpty(normalizedSearch))
+        {
+            return query
+                .OrderBy(p =>
+                    p.Variants.Any(v => v.IsActive && v.Sku.ToLower() == rawSearchLower) ? 0 :
+                    (!string.IsNullOrEmpty(primaryCategoryIntent) && p.Category.Slug.ToLower() == primaryCategoryIntent) ? 1 :
+                    (p.SearchNormalized != null && !string.IsNullOrEmpty(compactSearch) && p.SearchNormalized.Contains(compactSearch)) ? 2 :
+                    3)
+                .ThenByDescending(p => p.IsCustomizable3D)
+                .ThenByDescending(p => p.CreatedAt)
+                .ThenBy(p => p.Name)
+                .ThenBy(p => p.Id);
+        }
+
+        return query
+            .OrderByDescending(p => p.IsCustomizable3D)
+            .ThenByDescending(p => p.CreatedAt)
+            .ThenBy(p => p.Name)
+            .ThenBy(p => p.Id);
+    }
+
+    private static Expression<Func<Product, bool>> BuildSearchPredicate(
+        List<string> expandedTerms,
+        string compactSearch,
+        string rawSearchLower)
+    {
+        var param = Expression.Parameter(typeof(Product), "p");
+        Expression? body = null;
+
+        void OrElse(Expression expr) => body = body is null ? expr : Expression.OrElse(body, expr);
+
+        var containsMethod = typeof(string).GetMethod(nameof(string.Contains), [typeof(string)])!;
+        var toLowerMethod = typeof(string).GetMethod(nameof(string.ToLower), Type.EmptyTypes)!;
+
+        var searchNormProp = Expression.Property(param, nameof(Product.SearchNormalized));
+        var notNullNorm = Expression.NotEqual(searchNormProp, Expression.Constant(null, typeof(string)));
+
+        foreach (var term in expandedTerms)
+        {
+            if (string.IsNullOrWhiteSpace(term)) continue;
+            var termExpr = Expression.Call(searchNormProp, containsMethod, Expression.Constant(term));
+            OrElse(Expression.AndAlso(notNullNorm, termExpr));
+        }
+
+        if (!string.IsNullOrWhiteSpace(compactSearch) && compactSearch.Length >= 2)
+        {
+            var compactExpr = Expression.Call(searchNormProp, containsMethod, Expression.Constant(compactSearch));
+            OrElse(Expression.AndAlso(notNullNorm, compactExpr));
+        }
+
+        if (!string.IsNullOrWhiteSpace(rawSearchLower))
+        {
+            var nameLower = Expression.Call(Expression.Property(param, nameof(Product.Name)), toLowerMethod);
+            OrElse(Expression.Call(nameLower, containsMethod, Expression.Constant(rawSearchLower)));
+
+            var brandLower = Expression.Call(Expression.Property(param, nameof(Product.Brand)), toLowerMethod);
+            OrElse(Expression.Call(brandLower, containsMethod, Expression.Constant(rawSearchLower)));
+
+            var slugLower = Expression.Call(Expression.Property(param, nameof(Product.Slug)), toLowerMethod);
+            OrElse(Expression.Call(slugLower, containsMethod, Expression.Constant(rawSearchLower)));
+
+            // Variant SKU match: p.Variants.Any(v => v.IsActive && v.Sku.ToLower().Contains(rawSearchLower))
+            var vParam = Expression.Parameter(typeof(ProductVariant), "v");
+            var vActive = Expression.Property(vParam, nameof(ProductVariant.IsActive));
+            var vSkuLower = Expression.Call(Expression.Property(vParam, nameof(ProductVariant.Sku)), toLowerMethod);
+            var vSkuContains = Expression.Call(vSkuLower, containsMethod, Expression.Constant(rawSearchLower));
+            var vLambda = Expression.Lambda<Func<ProductVariant, bool>>(Expression.AndAlso(vActive, vSkuContains), vParam);
+            var anyMethod = typeof(Enumerable).GetMethods()
+                .First(m => m.Name == nameof(Enumerable.Any) && m.GetParameters().Length == 2)
+                .MakeGenericMethod(typeof(ProductVariant));
+            OrElse(Expression.Call(anyMethod, Expression.Property(param, nameof(Product.Variants)), vLambda));
+        }
+
+        return Expression.Lambda<Func<Product, bool>>(body ?? Expression.Constant(true), param);
+    }
+
+    private async Task EnsureSearchNormalizedBackfilledAsync(CancellationToken ct)
+    {
+        var missing = await _db.Products
+            .Include(p => p.Category)
+            .Include(p => p.Variants)
+            .Where(p => p.Status == ActiveStatus && (p.SearchNormalized == null || p.SearchNormalized == ""))
+            .Take(200)
+            .ToListAsync(ct);
+
+        if (missing.Count == 0) return;
+
+        foreach (var p in missing)
+        {
+            p.SearchNormalized = VietnameseSearchNormalizer.BuildProductSearchText(
+                p.Name,
+                p.Slug,
+                p.Brand,
+                p.Category?.Name,
+                p.Category?.Slug,
+                p.ShortDesc,
+                p.SpecsJson,
+                p.Variants.Select(v => v.Sku));
+        }
+
+        try
+        {
+            await _db.SaveChangesAsync(ct);
+        }
+        catch
+        {
+            // Non-blocking best-effort backfill
+        }
     }
 
     public async Task<ProductDetailDto?> GetProductBySlugAsync(string slug, CancellationToken ct = default)

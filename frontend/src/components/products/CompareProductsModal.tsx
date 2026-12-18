@@ -76,7 +76,7 @@ export function CompareProductsModal({
       isDiff: new Set(products.map((p) => p.totalStockQty > 0)).size > 1,
     },
     ...specKeys.map((key) => {
-      const vals = parsedSpecsList.map((rec) => rec[key] ?? "—");
+      const vals = parsedSpecsList.map((rec) => rec[key] ?? "Chưa có thông tin");
       return {
         label: getSpecLabel(key),
         values: vals,
@@ -104,10 +104,10 @@ export function CompareProductsModal({
         <div className="flex items-center justify-between border-b border-[#171719]/10 px-5 py-4 sm:px-6">
           <div>
             <h2 className="font-heading text-lg font-bold">
-              So sánh {products[0]?.categoryName} ({products.length}/3)
+              So sánh {products[0]?.categoryName} ({products.length}/4)
             </h2>
             <p className="text-xs text-[#595962]">
-              Các dòng tô nền ấm thể hiện điểm khác biệt giữa các mẫu. Dấu &ldquo;—&rdquo; nghĩa là sản phẩm không công bố mục thông số đó.
+              Các dòng tô nền ấm thể hiện điểm khác biệt giữa các mẫu. &ldquo;Chưa có thông tin&rdquo; nghĩa là nhà sản xuất không công bố thông số đó.
             </p>
           </div>
           <button
@@ -129,7 +129,7 @@ export function CompareProductsModal({
                   Tiêu chí
                 </th>
                 {products.map((p) => (
-                  <th key={p.slug} className="w-1/3 pb-4 px-3 font-normal">
+                  <th key={p.slug} className="w-1/4 min-w-[160px] pb-4 px-3 font-normal">
                     <div className="space-y-2.5">
                       <div className="relative aspect-[16/10] overflow-hidden rounded-xl bg-[#ECEAE4]">
                         <img

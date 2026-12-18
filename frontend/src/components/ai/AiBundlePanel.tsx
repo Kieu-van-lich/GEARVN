@@ -326,6 +326,11 @@ export function AiBundlePanel({
 
       {activeBundle && (
         <div className="space-y-3 rounded-2xl border border-[#DEDBD5] bg-white p-4" data-testid="ai-bundle-results">
+          {(result?.isFallback || result?.source === "mock-rule-v1") && (
+            <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+              Hệ thống đang sử dụng gợi ý dự phòng dựa trên thông tin sản phẩm hiện có.
+            </div>
+          )}
           {result && result.bundles.length > 1 && (
             <div className="flex flex-wrap gap-1.5">
               {result.bundles.map((b, idx) => (

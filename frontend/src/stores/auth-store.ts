@@ -2,13 +2,17 @@ import { create } from "zustand";
 import {
   ApiError,
   apiFetch,
+  clearStoredAuthTokens,
   getStoredAccessToken,
+  getStoredRefreshToken,
   setStoredAccessToken,
+  setStoredRefreshToken,
 } from "@/lib/api-client";
 import type { AuthResponse, UserProfileDto } from "@/lib/types";
 import { useCartStore } from "@/stores/cart-store";
+import { useWishlistStore } from "@/stores/wishlist-store";
 
-export type AuthModalTab = "login" | "register";
+export type AuthModalTab = "login" | "register" | "forgot";
 
 interface RegisterPayload {
   email: string;
@@ -56,7 +60,8 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   hydrateAuth: async () => {
     const token = getStoredAccessToken();
-    if (!token) {
+    const refresh = getStoredRefreshToken();
+    if (!token && !refresh) {
       set({ accessToken: null, user: null, isInitialized: true });
       return;
     }
@@ -66,10 +71,14 @@ export const useAuthStore = create<AuthState>((set) => ({
       const profile = await apiFetch<UserProfileDto>("/api/auth/me", {
         trackColdStart: false,
       });
-      set({ accessToken: token, user: profile, isInitialized: true });
+      set({
+        accessToken: getStoredAccessToken(),
+        user: profile,
+        isInitialized: true,
+      });
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
-        setStoredAccessToken(null);
+        clearStoredAuthTokens();
         set({ accessToken: null, user: null, isInitialized: true });
       } else {
         set({ isInitialized: true });
@@ -86,6 +95,9 @@ export const useAuthStore = create<AuthState>((set) => ({
         body: JSON.stringify({ email, password }),
       });
       setStoredAccessToken(res.accessToken);
+      if (res.refreshToken) {
+        setStoredRefreshToken(res.refreshToken);
+      }
       set({
         accessToken: res.accessToken,
         user: res.user,
@@ -94,6 +106,7 @@ export const useAuthStore = create<AuthState>((set) => ({
         error: null,
       });
       await useCartStore.getState().mergeAfterLogin();
+      await useWishlistStore.getState().mergeAfterLogin();
       return true;
     } catch (err) {
       const message = err instanceof Error ? err.message : "Đăng nhập thất bại.";
@@ -111,6 +124,9 @@ export const useAuthStore = create<AuthState>((set) => ({
         body: JSON.stringify(payload),
       });
       setStoredAccessToken(res.accessToken);
+      if (res.refreshToken) {
+        setStoredRefreshToken(res.refreshToken);
+      }
       set({
         accessToken: res.accessToken,
         user: res.user,
@@ -119,6 +135,7 @@ export const useAuthStore = create<AuthState>((set) => ({
         error: null,
       });
       await useCartStore.getState().mergeAfterLogin();
+      await useWishlistStore.getState().mergeAfterLogin();
       return true;
     } catch (err) {
       const message = err instanceof Error ? err.message : "Đăng ký tài khoản thất bại.";
@@ -136,6 +153,9 @@ export const useAuthStore = create<AuthState>((set) => ({
         body: JSON.stringify({ idToken }),
       });
       setStoredAccessToken(res.accessToken);
+      if (res.refreshToken) {
+        setStoredRefreshToken(res.refreshToken);
+      }
       set({
         accessToken: res.accessToken,
         user: res.user,
@@ -144,6 +164,7 @@ export const useAuthStore = create<AuthState>((set) => ({
         error: null,
       });
       await useCartStore.getState().mergeAfterLogin();
+      await useWishlistStore.getState().mergeAfterLogin();
       return true;
     } catch (err) {
       const message = err instanceof Error ? err.message : "Đăng nhập Google thất bại.";
@@ -153,7 +174,18 @@ export const useAuthStore = create<AuthState>((set) => ({
   },
 
   logout: async () => {
-    setStoredAccessToken(null);
+    const refreshToken = getStoredRefreshToken();
+    try {
+      await apiFetch("/api/auth/logout", {
+        method: "POST",
+        skipAuth: false,
+        trackColdStart: false,
+        body: JSON.stringify({ refreshToken: refreshToken ?? "" }),
+      });
+    } catch {
+      // Best-effort server revoke
+    }
+    clearStoredAuthTokens();
     set({ accessToken: null, user: null, error: null });
     await useCartStore.getState().fetchCart();
   },

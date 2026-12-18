@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { apiFetch, getOrCreateCartSessionId } from "@/lib/api-client";
-import type { CartDto } from "@/lib/types";
+import type { CartDto, CartItemDto } from "@/lib/types";
 
 interface AddCartItemPayload {
   variantId?: string;
@@ -16,19 +16,24 @@ interface CartState {
   pendingMessage: string | null;
   mutatingItemId: string | null;
   error: string | null;
+  lastRemovedItem: CartItemDto | null;
   openDrawer: () => void;
   closeDrawer: () => void;
   toggleDrawer: () => void;
   clearError: () => void;
+  clearLastRemoved: () => void;
   fetchCart: () => Promise<void>;
   addItem: (payload: AddCartItemPayload, openOnSuccess?: boolean) => Promise<boolean>;
   updateQuantity: (itemId: string, quantity: number) => Promise<void>;
   removeItem: (itemId: string) => Promise<void>;
+  undoRemove: () => Promise<void>;
   mergeAfterLogin: () => Promise<void>;
 }
 
 // In-flight deduplication guard so rapid double-clicks never post duplicate cart additions
 let inFlightAddSignature: string | null = null;
+// Per-item sequence counter to discard out-of-order PATCH responses
+const itemSeqMap = new Map<string, number>();
 
 export const useCartStore = create<CartState>((set, get) => ({
   cart: null,
@@ -37,11 +42,13 @@ export const useCartStore = create<CartState>((set, get) => ({
   pendingMessage: null,
   mutatingItemId: null,
   error: null,
+  lastRemovedItem: null,
 
   openDrawer: () => set({ isDrawerOpen: true }),
   closeDrawer: () => set({ isDrawerOpen: false }),
   toggleDrawer: () => set((s) => ({ isDrawerOpen: !s.isDrawerOpen })),
   clearError: () => set({ error: null }),
+  clearLastRemoved: () => set({ lastRemovedItem: null }),
 
   fetchCart: async () => {
     set({ isLoading: true, pendingMessage: "Đang tải giỏ hàng…", error: null });
@@ -90,7 +97,6 @@ export const useCartStore = create<CartState>((set, get) => ({
       });
       return true;
     } catch (err) {
-      // Reconcile cart state before asking the user to retry, in case the request succeeded before connection dropped
       try {
         const reconciled = await apiFetch<CartDto>("/api/cart", {
           trackColdStart: false,
@@ -123,28 +129,66 @@ export const useCartStore = create<CartState>((set, get) => ({
   },
 
   updateQuantity: async (itemId, quantity) => {
-    if (get().mutatingItemId === itemId) return;
-    set({
-      isLoading: true,
-      mutatingItemId: itemId,
-      pendingMessage: "Đang cập nhật số lượng…",
-      error: null,
-    });
+    const prevCart = get().cart;
+    const nextSeq = (itemSeqMap.get(itemId) ?? 0) + 1;
+    itemSeqMap.set(itemId, nextSeq);
+
+    // Optimistic preview for instant feedback when increasing/decreasing
+    if (prevCart && quantity > 0) {
+      const optimisticItems = prevCart.items.map((item) =>
+        item.id === itemId
+          ? { ...item, quantity, lineTotal: item.unitPrice * quantity }
+          : item,
+      );
+      const validItems = optimisticItems.filter((i) => !i.isUnavailable);
+      set({
+        cart: {
+          ...prevCart,
+          items: optimisticItems,
+          totalQuantity: validItems.reduce((acc, i) => acc + i.quantity, 0),
+          subtotal: validItems.reduce((acc, i) => acc + i.lineTotal, 0),
+        },
+        mutatingItemId: itemId,
+        pendingMessage: "Đang cập nhật số lượng…",
+        error: null,
+      });
+    } else {
+      set({
+        mutatingItemId: itemId,
+        pendingMessage: "Đang cập nhật số lượng…",
+        error: null,
+      });
+    }
+
     try {
       const cart = await apiFetch<CartDto>(`/api/cart/items/${itemId}`, {
         method: "PATCH",
         body: JSON.stringify({ quantity }),
       });
-      set({ cart, isLoading: false, mutatingItemId: null, pendingMessage: null });
+      // Ignore stale out-of-order response
+      if (itemSeqMap.get(itemId) !== nextSeq) {
+        return;
+      }
+      set({ cart, mutatingItemId: null, pendingMessage: null });
     } catch (err) {
+      if (itemSeqMap.get(itemId) !== nextSeq) {
+        return;
+      }
       const message =
         err instanceof Error ? err.message : "Không thể cập nhật số lượng lúc này.";
-      set({ isLoading: false, mutatingItemId: null, pendingMessage: null, error: message });
+      set({
+        cart: prevCart,
+        mutatingItemId: null,
+        pendingMessage: null,
+        error: message,
+      });
     }
   },
 
   removeItem: async (itemId) => {
     if (get().mutatingItemId === itemId) return;
+    const removedSnapshot = get().cart?.items.find((i) => i.id === itemId) ?? null;
+    const prevCart = get().cart;
     set({
       isLoading: true,
       mutatingItemId: itemId,
@@ -156,12 +200,43 @@ export const useCartStore = create<CartState>((set, get) => ({
         method: "DELETE",
       });
       const cart = await apiFetch<CartDto>("/api/cart", { trackColdStart: false });
-      set({ cart, isLoading: false, mutatingItemId: null, pendingMessage: null });
+      set({
+        cart,
+        isLoading: false,
+        mutatingItemId: null,
+        pendingMessage: null,
+        lastRemovedItem: removedSnapshot,
+      });
     } catch (err) {
       const message =
         err instanceof Error ? err.message : "Không thể xóa sản phẩm lúc này.";
-      set({ isLoading: false, mutatingItemId: null, pendingMessage: null, error: message });
+      set({
+        cart: prevCart,
+        isLoading: false,
+        mutatingItemId: null,
+        pendingMessage: null,
+        error: message,
+      });
     }
+  },
+
+  undoRemove: async () => {
+    const item = get().lastRemovedItem;
+    if (!item) return;
+    set({ lastRemovedItem: null });
+    await get().addItem(
+      item.itemType === "CUSTOM_3D"
+        ? {
+            savedConfigId: item.savedConfigId ?? undefined,
+            shareCode: item.savedConfigId ? undefined : item.shareCode ?? undefined,
+            quantity: item.quantity,
+          }
+        : {
+            variantId: item.variantId ?? undefined,
+            quantity: item.quantity,
+          },
+      false,
+    );
   },
 
   mergeAfterLogin: async () => {

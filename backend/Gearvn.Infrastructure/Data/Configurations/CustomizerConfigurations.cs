@@ -28,7 +28,8 @@ public class CustomComponentConfiguration : IEntityTypeConfiguration<CustomCompo
 {
     public void Configure(EntityTypeBuilder<CustomComponent> builder)
     {
-        builder.ToTable("CustomComponents");
+        builder.ToTable("CustomComponents", t =>
+            t.HasCheckConstraint("CK_CustomComponents_StockQty", "[StockQty] >= 0"));
         builder.HasKey(c => c.Id);
 
         builder.Property(c => c.Code).IsRequired().HasMaxLength(64);
@@ -52,7 +53,8 @@ public class SavedConfigurationEntityConfiguration : IEntityTypeConfiguration<Sa
 {
     public void Configure(EntityTypeBuilder<SavedConfiguration> builder)
     {
-        builder.ToTable("SavedConfigurations");
+        builder.ToTable("SavedConfigurations", t =>
+            t.HasCheckConstraint("CK_SavedConfigurations_ComputedPrice", "[ComputedPrice] >= 0"));
         builder.HasKey(s => s.Id);
 
         builder.Property(s => s.ShareCode).IsRequired().HasMaxLength(32);

@@ -1,0 +1,39 @@
+sequenceDiagram
+    actor User
+    participant Web as Next.js Frontend (api-client.ts)
+    participant API as AuthController / AuthService
+    participant DB as SQL Server (AppDbContext)
+    participant Mail as IEmailSender / Sandbox
+
+    User->>Web: Nhập email + mật khẩu
+    Web->>API: POST /api/auth/login (or /register)
+    API->>DB: Kiểm tra User, IsLocked, BCrypt, MFA (nếu bật)
+    DB-->>API: User hợp lệ
+    API->>DB: Tạo UserSession (hash refreshToken)
+    API-->>Web: 200 OK (accessToken, refreshToken, user)
+    Web->>Web: Lưu token + merge Cart & Wishlist
+
+    Note over Web,API: Access token hết hạn (401)
+    Web->>API: Request API -> 401
+    Web->>API: POST /api/auth/refresh (deduplicated single-flight)
+    API->>DB: Kiểm tra RefreshTokenHash vs PreviousTokenHash
+    alt Token hợp lệ
+        API->>DB: Xoay vòng RefreshTokenHash (lưu PreviousTokenHash)
+        API-->>Web: 200 OK (new accessToken, new refreshToken)
+        Web->>API: Retry request gốc 1 lần
+    else Token cũ bị dùng lại (TOKEN_REUSE_DETECTED)
+        API->>DB: Thu hồi UserSession ngay lập tức
+        API-->>Web: 401 Unauthorized (TOKEN_REUSE_DETECTED)
+        Web->>Web: Xóa token cục bộ
+    end
+
+    Note over User,Mail: Quên mật khẩu
+    User->>Web: Gửi email quên mật khẩu
+    Web->>API: POST /api/auth/forgot-password
+    API->>DB: Lưu AuthToken (hash SHA-256, 1 lần, có hạn)
+    API->>Mail: Gửi link/mã đặt lại
+    API-->>Web: 200 OK (thông báo chung không lộ tài khoản)
+    User->>Web: Nhập mã + mật khẩu mới
+    Web->>API: POST /api/auth/reset-password
+    API->>DB: Mark UsedAt, đổi PasswordHash, thu hồi mọi UserSession
+    API-->>Web: 200 OK

@@ -54,6 +54,8 @@ const PRICE_TIERS = [
 ];
 
 const SCROLL_STORAGE_PREFIX = "gearvn_catalog_scroll:";
+const RECENT_SEARCHES_KEY = "gearvn_recent_searches";
+const QUICK_SEARCH_SUGGESTIONS = ["Bàn phím cơ", "Chuột 8K", "K-75", "Tai nghe", "Lót chuột"];
 
 export function ProductsCatalogClient() {
   const router = useRouter();
@@ -124,10 +126,39 @@ export function ProductsCatalogClient() {
   const page = Number(effectiveParams.get("page") ?? "1") || 1;
 
   const [searchInput, setSearchInput] = useState(search);
+  const [recentSearches, setRecentSearches] = useState<string[]>([]);
 
   useEffect(() => {
     setSearchInput(search);
   }, [search]);
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(RECENT_SEARCHES_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setRecentSearches(parsed.filter((s): s is string => typeof s === "string").slice(0, 6));
+        }
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, []);
+
+  const recordRecentSearch = useCallback((term: string) => {
+    const clean = term.trim();
+    if (!clean) return;
+    setRecentSearches((prev) => {
+      const next = [clean, ...prev.filter((item) => item.toLowerCase() !== clean.toLowerCase())].slice(0, 6);
+      try {
+        window.localStorage.setItem(RECENT_SEARCHES_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
 
   const activeSpecs = useMemo(() => {
     const out: Record<string, string> = {};
@@ -282,6 +313,23 @@ export function ProductsCatalogClient() {
     [router],
   );
 
+  // 300ms debounce so typing updates catalog search cleanly without spamming API
+  useEffect(() => {
+    const trimmed = searchInput.trim();
+    if (trimmed === search.trim()) return;
+    const timer = setTimeout(() => {
+      updateUrlParams((p) => {
+        if (trimmed) {
+          p.set("search", trimmed);
+          recordRecentSearch(trimmed);
+        } else {
+          p.delete("search");
+        }
+      });
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchInput, search, updateUrlParams, recordRecentSearch]);
+
   const clearAllFilters = () => {
     setSearchInput("");
     latestParamsRef.current = "";
@@ -302,8 +350,8 @@ export function ProductsCatalogClient() {
         );
         return prev;
       }
-      if (prev.length >= 3) {
-        setCompareNotice("Bạn có thể so sánh tối đa 3 sản phẩm cùng loại.");
+      if (prev.length >= 4) {
+        setCompareNotice("Bạn có thể so sánh tối đa 4 sản phẩm cùng loại.");
         return prev;
       }
       return [...prev, product];
@@ -634,8 +682,10 @@ export function ProductsCatalogClient() {
             <form
               onSubmit={(e) => {
                 e.preventDefault();
+                const term = searchInput.trim();
+                if (term) recordRecentSearch(term);
                 updateUrlParams((p) => {
-                  if (searchInput.trim()) p.set("search", searchInput.trim());
+                  if (term) p.set("search", term);
                   else p.delete("search");
                 });
               }}
@@ -648,12 +698,26 @@ export function ProductsCatalogClient() {
               <input
                 id="catalog-search-input"
                 data-testid="catalog-search-input"
-                type="search"
+                type="text"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
                 placeholder="Tìm ban phim, K75, chuột 49g..."
-                className="min-h-[46px] w-full rounded-xl border border-[#171719]/20 bg-white py-2.5 pl-10 pr-4 text-sm text-[#171719] placeholder:text-[#595962]/70 focus:border-[#C7381E] focus:outline-none"
+                className="min-h-[46px] w-full rounded-xl border border-[#171719]/20 bg-white py-2.5 pl-10 pr-10 text-sm text-[#171719] placeholder:text-[#595962]/70 focus:border-[#C7381E] focus:outline-none"
               />
+              {searchInput && (
+                <button
+                  type="button"
+                  data-testid="catalog-search-clear"
+                  onClick={() => {
+                    setSearchInput("");
+                    updateUrlParams((p) => p.delete("search"));
+                  }}
+                  aria-label="Xóa từ khóa tìm kiếm"
+                  className="absolute right-2.5 top-1/2 inline-flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-[#595962] hover:bg-[#F6F5F2] hover:text-[#171719]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
             </form>
 
             <button
@@ -666,6 +730,46 @@ export function ProductsCatalogClient() {
               <span>Tư vấn AI</span>
             </button>
           </div>
+        </div>
+
+        {/* Quick Search Suggestions & Recent Searches */}
+        <div
+          data-testid="catalog-search-suggestions"
+          className="mt-3 flex flex-wrap items-center gap-1.5 text-xs"
+        >
+          <span className="font-medium text-[#595962]">Gợi ý:</span>
+          {QUICK_SEARCH_SUGGESTIONS.map((term) => (
+            <button
+              key={term}
+              type="button"
+              onClick={() => {
+                setSearchInput(term);
+                recordRecentSearch(term);
+                updateUrlParams((p) => p.set("search", term));
+              }}
+              className="rounded-full border border-[#171719]/12 bg-white px-2.5 py-1 text-xs font-medium text-[#171719] transition-colors hover:border-[#C7381E] hover:text-[#C7381E]"
+            >
+              {term}
+            </button>
+          ))}
+          {recentSearches.length > 0 && (
+            <>
+              <span className="ml-2 font-medium text-[#595962]">Gần đây:</span>
+              {recentSearches.slice(0, 4).map((term) => (
+                <button
+                  key={`recent-${term}`}
+                  type="button"
+                  onClick={() => {
+                    setSearchInput(term);
+                    updateUrlParams((p) => p.set("search", term));
+                  }}
+                  className="rounded-full bg-[#ECEAE4] px-2.5 py-1 text-xs font-medium text-[#171719] transition-colors hover:bg-[#171719] hover:text-white"
+                >
+                  {term}
+                </button>
+              ))}
+            </>
+          )}
         </div>
 
         {/* Desktop Horizontal Filter Bar */}
@@ -954,7 +1058,7 @@ export function ProductsCatalogClient() {
           </div>
         )}
 
-        {/* Product Grid */}
+        {/* Product Grid — strictly separated Loading / Error / Empty / Success states (Section 14.8) */}
         <div className="mt-6">
           {isLoading ? (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-3 xl:grid-cols-4">
@@ -965,6 +1069,30 @@ export function ProductsCatalogClient() {
                 />
               ))}
             </div>
+          ) : loadError && productsPage.items.length === 0 ? (
+            <EmptyStatePanel
+              title="Không thể tải danh sách sản phẩm lúc này"
+              description="Kết nối tới máy chủ đang tạm gián đoạn. Vui lòng thử tải lại hoặc xóa bộ lọc để thử lại."
+              action={
+                <>
+                  <button
+                    type="button"
+                    data-testid="catalog-error-retry-btn"
+                    onClick={() => void loadProducts()}
+                    className="min-h-[44px] rounded-xl bg-[#C7381E] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#AE2E17]"
+                  >
+                    Tải lại sản phẩm
+                  </button>
+                  <button
+                    type="button"
+                    onClick={clearAllFilters}
+                    className="min-h-[44px] rounded-xl border border-[#171719]/20 bg-white px-5 py-2.5 text-sm font-semibold text-[#171719]"
+                  >
+                    Đặt lại bộ lọc
+                  </button>
+                </>
+              }
+            />
           ) : productsPage.items.length === 0 ? (
             <EmptyStatePanel
               title="Không tìm thấy sản phẩm phù hợp"

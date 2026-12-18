@@ -16,7 +16,6 @@ public class ShippingAddressDto
     [MaxLength(100)]
     public string ProvinceCity { get; set; } = string.Empty;
 
-    [Required(ErrorMessage = "Quận/Huyện không được để trống.")]
     [MaxLength(100)]
     public string District { get; set; } = string.Empty;
 

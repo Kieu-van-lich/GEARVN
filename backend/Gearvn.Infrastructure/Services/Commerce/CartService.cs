@@ -10,6 +10,7 @@ namespace Gearvn.Infrastructure.Services.Commerce;
 public class CartService : ICartService
 {
     private const string ActiveStatus = "ACTIVE";
+    private static readonly SemaphoreSlim MergeLock = new(1, 1);
     private readonly AppDbContext _db;
 
     public CartService(AppDbContext db)
@@ -92,6 +93,7 @@ public class CartService : ICartService
             if (existingItem is not null)
             {
                 existingItem.Quantity = newQuantity;
+                existingItem.UnitPriceSnapshot ??= variant.PriceOverride ?? variant.Product.BasePrice;
             }
             else
             {
@@ -100,6 +102,7 @@ public class CartService : ICartService
                     CartId = cart.Id,
                     ProductId = variant.ProductId,
                     VariantId = variant.Id,
+                    UnitPriceSnapshot = variant.PriceOverride ?? variant.Product.BasePrice,
                     Quantity = request.Quantity,
                     CreatedAt = DateTime.UtcNow
                 });
@@ -131,6 +134,7 @@ public class CartService : ICartService
             if (existingItem is not null)
             {
                 existingItem.Quantity = newQuantity;
+                existingItem.UnitPriceSnapshot ??= savedConfig.ComputedPrice;
             }
             else
             {
@@ -140,6 +144,7 @@ public class CartService : ICartService
                     ProductId = savedConfig.ProductId,
                     SavedConfigId = savedConfig.Id,
                     CustomSnapshotJson = savedConfig.SelectedComponentsJson,
+                    UnitPriceSnapshot = savedConfig.ComputedPrice,
                     Quantity = request.Quantity,
                     CreatedAt = DateTime.UtcNow
                 });
@@ -249,66 +254,136 @@ public class CartService : ICartService
             return CommerceResult<CartDto>.Success(200, await GetCartAsync(userId, null, ct));
         }
 
-        var guestCart = await _db.Carts
-            .Include(c => c.Items)
-                .ThenInclude(i => i.Variant)
-            .Include(c => c.Items)
-                .ThenInclude(i => i.SavedConfig)
-            .FirstOrDefaultAsync(c => c.UserId == null && c.SessionToken == normalizedSession, ct);
-
-        if (guestCart is null)
+        await MergeLock.WaitAsync(ct);
+        try
         {
-            return CommerceResult<CartDto>.Success(200, await GetCartAsync(userId, null, ct));
-        }
+            var guestCart = await _db.Carts
+                .Include(c => c.Items)
+                    .ThenInclude(i => i.Product)
+                .Include(c => c.Items)
+                    .ThenInclude(i => i.Variant)
+                .Include(c => c.Items)
+                    .ThenInclude(i => i.SavedConfig)
+                .FirstOrDefaultAsync(c => c.UserId == null && c.SessionToken == normalizedSession, ct);
 
-        var userCart = await LoadCartAsync(userId, null, asNoTracking: false, ct);
-        if (userCart is null)
-        {
-            userCart = new Cart
+            if (guestCart is null)
             {
-                UserId = userId,
-                UpdatedAt = DateTime.UtcNow
-            };
-            _db.Carts.Add(userCart);
-        }
+                return CommerceResult<CartDto>.Success(200, await GetCartAsync(userId, null, ct));
+            }
 
-        foreach (var guestItem in guestCart.Items.ToList())
-        {
-            var match = userCart.Items.FirstOrDefault(u =>
-                u.ProductId == guestItem.ProductId &&
-                u.VariantId == guestItem.VariantId &&
-                u.SavedConfigId == guestItem.SavedConfigId);
-
-            if (match is not null)
+            var userCart = await LoadCartAsync(userId, null, asNoTracking: false, ct);
+            if (userCart is null)
             {
-                var mergedQty = match.Quantity + guestItem.Quantity;
-                if (guestItem.Variant is not null && mergedQty > guestItem.Variant.StockQty)
+                userCart = new Cart
                 {
-                    mergedQty = Math.Max(1, guestItem.Variant.StockQty);
+                    UserId = userId,
+                    UpdatedAt = DateTime.UtcNow
+                };
+                _db.Carts.Add(userCart);
+            }
+
+            var warnings = new List<string>();
+            var adjustedItemKeys = new HashSet<Guid>();
+
+            foreach (var guestItem in guestCart.Items.ToList())
+            {
+                var isCustom = guestItem.SavedConfigId.HasValue;
+                var match = userCart.Items.FirstOrDefault(u =>
+                    u.ProductId == guestItem.ProductId &&
+                    u.VariantId == guestItem.VariantId &&
+                    u.SavedConfigId == guestItem.SavedConfigId &&
+                    (!isCustom || string.Equals(u.CustomSnapshotJson, guestItem.CustomSnapshotJson, StringComparison.Ordinal)));
+
+                var isProductActive = guestItem.Product.Status == ActiveStatus;
+                var availableStock = 0;
+                if (!isCustom)
+                {
+                    var isVariantActive = guestItem.Variant is not null && guestItem.Variant.IsActive && isProductActive;
+                    availableStock = isVariantActive ? Math.Max(0, guestItem.Variant!.StockQty) : 0;
                 }
-                match.Quantity = mergedQty;
-            }
-            else
-            {
-                _db.CartItems.Add(new CartItem
+                else if (guestItem.SavedConfig is not null && isProductActive)
                 {
-                    CartId = userCart.Id,
-                    ProductId = guestItem.ProductId,
-                    VariantId = guestItem.VariantId,
-                    SavedConfigId = guestItem.SavedConfigId,
-                    CustomSnapshotJson = guestItem.CustomSnapshotJson,
-                    Quantity = guestItem.Quantity,
-                    CreatedAt = DateTime.UtcNow
-                });
+                    availableStock = Math.Max(0, await ResolveCustomBuildStockAsync(guestItem.SavedConfig.SelectedComponentsJson, ct));
+                }
+
+                if (match is not null)
+                {
+                    var combinedQty = match.Quantity + guestItem.Quantity;
+                    if (availableStock <= 0)
+                    {
+                        // Keep record intact without forcing buyable quantity 1 — marked unavailable during mapping
+                        warnings.Add($"Sản phẩm '{guestItem.Product.Name}' hiện đã hết hàng hoặc ngừng kinh doanh và được đánh dấu tạm không khả dụng.");
+                    }
+                    else if (combinedQty > availableStock)
+                    {
+                        match.Quantity = availableStock;
+                        adjustedItemKeys.Add(match.Id);
+                        warnings.Add($"Số lượng '{guestItem.Product.Name}' đã được điều chỉnh về mức tồn kho tối đa ({availableStock}).");
+                    }
+                    else
+                    {
+                        match.Quantity = combinedQty;
+                    }
+                    match.UnitPriceSnapshot ??= guestItem.UnitPriceSnapshot;
+                }
+                else
+                {
+                    var targetQty = guestItem.Quantity;
+                    if (availableStock <= 0)
+                    {
+                        warnings.Add($"Sản phẩm '{guestItem.Product.Name}' hiện đã hết hàng hoặc ngừng kinh doanh và được đánh dấu tạm không khả dụng.");
+                    }
+                    else if (targetQty > availableStock)
+                    {
+                        targetQty = availableStock;
+                        warnings.Add($"Số lượng '{guestItem.Product.Name}' đã được điều chỉnh về mức tồn kho tối đa ({availableStock}).");
+                    }
+
+                    var newItem = new CartItem
+                    {
+                        CartId = userCart.Id,
+                        ProductId = guestItem.ProductId,
+                        VariantId = guestItem.VariantId,
+                        SavedConfigId = guestItem.SavedConfigId,
+                        CustomSnapshotJson = guestItem.CustomSnapshotJson,
+                        UnitPriceSnapshot = guestItem.UnitPriceSnapshot,
+                        Quantity = Math.Max(1, targetQty),
+                        CreatedAt = DateTime.UtcNow
+                    };
+                    if (availableStock > 0 && guestItem.Quantity > availableStock)
+                    {
+                        adjustedItemKeys.Add(newItem.Id);
+                    }
+                    _db.CartItems.Add(newItem);
+                }
             }
+
+            userCart.UpdatedAt = DateTime.UtcNow;
+            _db.Carts.Remove(guestCart);
+            await _db.SaveChangesAsync(ct);
+
+            var reloaded = await LoadCartAsync(userId, null, asNoTracking: true, ct);
+            var dto = await MapToCartDtoAsync(reloaded!, ct);
+            foreach (var warning in warnings.Distinct())
+            {
+                if (!dto.Warnings.Contains(warning))
+                {
+                    dto.Warnings.Add(warning);
+                }
+            }
+            foreach (var itemDto in dto.Items)
+            {
+                if (adjustedItemKeys.Contains(itemDto.Id))
+                {
+                    itemDto.StockAdjusted = true;
+                }
+            }
+            return CommerceResult<CartDto>.Success(200, dto);
         }
-
-        userCart.UpdatedAt = DateTime.UtcNow;
-        _db.Carts.Remove(guestCart);
-        await _db.SaveChangesAsync(ct);
-
-        var reloaded = await LoadCartAsync(userId, null, asNoTracking: true, ct);
-        return CommerceResult<CartDto>.Success(200, await MapToCartDtoAsync(reloaded!, ct));
+        finally
+        {
+            MergeLock.Release();
+        }
     }
 
     private async Task<Cart?> LoadCartAsync(Guid? userId, string? sessionToken, bool asNoTracking, CancellationToken ct)
@@ -344,6 +419,7 @@ public class CartService : ICartService
     private async Task<CartDto> MapToCartDtoAsync(Cart cart, CancellationToken ct)
     {
         var itemDtos = new List<CartItemDto>(cart.Items.Count);
+        var warnings = new List<string>();
         var customSnapshotJsons = cart.Items
             .Where(i => i.SavedConfigId.HasValue && i.SavedConfig is not null)
             .Select(i => i.CustomSnapshotJson ?? i.SavedConfig!.SelectedComponentsJson)
@@ -358,11 +434,31 @@ public class CartService : ICartService
                 .ToList();
 
             var productPrimaryUrl = productImages.FirstOrDefault()?.Url;
+            var productActive = item.Product.Status == ActiveStatus;
 
             if (item.SavedConfigId.HasValue && item.SavedConfig is not null)
             {
-                var stock = await ResolveCustomBuildStockAsync(item.SavedConfig.SelectedComponentsJson, ct);
+                var stock = productActive
+                    ? await ResolveCustomBuildStockAsync(item.SavedConfig.SelectedComponentsJson, ct)
+                    : 0;
                 var unitPrice = item.SavedConfig.ComputedPrice;
+                var priceChanged = item.UnitPriceSnapshot.HasValue && item.UnitPriceSnapshot.Value != unitPrice;
+                var isUnavailable = !productActive || stock <= 0;
+                var unavailableReason = !productActive
+                    ? "Sản phẩm đã ngừng kinh doanh."
+                    : stock <= 0
+                        ? "Một hoặc nhiều linh kiện 3D đã hết hàng."
+                        : null;
+
+                if (isUnavailable && unavailableReason is not null)
+                {
+                    warnings.Add($"{item.Product.Name} ({item.SavedConfig.ShareCode}): {unavailableReason}");
+                }
+                if (priceChanged)
+                {
+                    warnings.Add($"Giá bản dựng {item.SavedConfig.ShareCode} đã cập nhật từ {item.UnitPriceSnapshot!.Value:N0}₫ thành {unitPrice:N0}₫.");
+                }
+
                 var snapshotJson = item.CustomSnapshotJson ?? item.SavedConfig.SelectedComponentsJson;
                 resolvedSnapshots.TryGetValue(snapshotJson ?? string.Empty, out var resolvedBuild);
 
@@ -381,14 +477,40 @@ public class CartService : ICartService
                     CustomComponents = resolvedBuild?.Components ?? [],
                     PreviewImageUrl = item.SavedConfig.PreviewImageUrl ?? productPrimaryUrl,
                     UnitPrice = unitPrice,
+                    PreviousUnitPrice = priceChanged ? item.UnitPriceSnapshot : null,
+                    PriceChanged = priceChanged,
                     Quantity = item.Quantity,
-                    LineTotal = unitPrice * item.Quantity,
-                    AvailableStock = stock
+                    LineTotal = isUnavailable ? 0 : unitPrice * item.Quantity,
+                    AvailableStock = stock,
+                    IsUnavailable = isUnavailable,
+                    UnavailableReason = unavailableReason,
+                    StockAdjusted = !isUnavailable && item.Quantity > stock
                 });
             }
             else if (item.Variant is not null)
             {
                 var unitPrice = item.Variant.PriceOverride ?? item.Product.BasePrice;
+                var priceChanged = item.UnitPriceSnapshot.HasValue && item.UnitPriceSnapshot.Value != unitPrice;
+                var variantActive = productActive && item.Variant.IsActive;
+                var stock = variantActive ? Math.Max(0, item.Variant.StockQty) : 0;
+                var isUnavailable = !variantActive || stock <= 0;
+                var unavailableReason = !productActive
+                    ? "Sản phẩm đã ngừng kinh doanh."
+                    : !item.Variant.IsActive
+                        ? "Biến thể này đã ngừng kinh doanh."
+                        : stock <= 0
+                            ? "Biến thể hiện đã hết hàng."
+                            : null;
+
+                if (isUnavailable && unavailableReason is not null)
+                {
+                    warnings.Add($"{item.Product.Name} ({item.Variant.Name}): {unavailableReason}");
+                }
+                if (priceChanged)
+                {
+                    warnings.Add($"Giá {item.Product.Name} ({item.Variant.Name}) đã thay đổi từ {item.UnitPriceSnapshot!.Value:N0}₫ thành {unitPrice:N0}₫.");
+                }
+
                 var variantImageUrl = productImages.FirstOrDefault(img => img.VariantId == item.VariantId)?.Url ?? productPrimaryUrl;
 
                 itemDtos.Add(new CartItemDto
@@ -403,20 +525,28 @@ public class CartService : ICartService
                     SkuOrBuildCode = item.Variant.Sku,
                     PreviewImageUrl = variantImageUrl,
                     UnitPrice = unitPrice,
+                    PreviousUnitPrice = priceChanged ? item.UnitPriceSnapshot : null,
+                    PriceChanged = priceChanged,
                     Quantity = item.Quantity,
-                    LineTotal = unitPrice * item.Quantity,
-                    AvailableStock = item.Variant.StockQty
+                    LineTotal = isUnavailable ? 0 : unitPrice * item.Quantity,
+                    AvailableStock = stock,
+                    IsUnavailable = isUnavailable,
+                    UnavailableReason = unavailableReason,
+                    StockAdjusted = !isUnavailable && item.Quantity > stock
                 });
             }
         }
 
+        var availableItems = itemDtos.Where(i => !i.IsUnavailable).ToList();
         return new CartDto
         {
             Id = cart.Id,
             SessionToken = cart.SessionToken,
             Items = itemDtos,
-            TotalQuantity = itemDtos.Sum(i => i.Quantity),
-            Subtotal = itemDtos.Sum(i => i.LineTotal),
+            TotalQuantity = availableItems.Sum(i => i.Quantity),
+            Subtotal = availableItems.Sum(i => i.LineTotal),
+            HasUnavailableItems = itemDtos.Any(i => i.IsUnavailable),
+            Warnings = warnings,
             UpdatedAt = cart.UpdatedAt
         };
     }

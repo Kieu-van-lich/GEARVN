@@ -11,6 +11,7 @@ public sealed class GearRecommendResponse
     public string? RecommendationId { get; set; }
     public string? ModelVersion { get; set; }
     public string? CatalogVersion { get; set; }
+    public bool IsFallback { get; set; }
     public string? ResultStatus { get; set; }
     public List<RecommendedProductDto> AlternativeProducts { get; set; } = [];
     public List<AiOptimizedBuildDto> RecommendedBuilds { get; set; } = [];

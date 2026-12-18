@@ -10,6 +10,7 @@ public class UserProfileDto
     public string? AvatarUrl { get; set; }
     public bool HasPassword { get; set; }
     public bool IsGoogleLinked { get; set; }
+    public bool EmailVerified { get; set; } = true;
     public DateTime CreatedAt { get; set; }
     public List<AddressDto> Addresses { get; set; } = new();
 }

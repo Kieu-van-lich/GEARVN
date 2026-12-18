@@ -168,7 +168,7 @@ export function AdminAiInsightsClient() {
             Thống kê AI & Giám sát Mô hình
           </h1>
           <p className="mt-1 text-xs text-[#9E9A91]">
-            Chỉ hiển thị số liệu đo thực tế từ phiên chạy hiện tại. Không tạo dữ liệu giả lập.
+            Chỉ hiển thị số liệu đo thực tế từ bộ nhớ tiến trình backend trong phiên chạy hiện tại (có thể đặt lại khi restart hoặc Render spin-down). Không tạo dữ liệu giả lập.
           </p>
         </div>
 

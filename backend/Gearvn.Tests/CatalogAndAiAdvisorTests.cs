@@ -299,6 +299,77 @@ public class CatalogAndAiAdvisorTests
         Assert.Equal("gearvn-arc-01", audioData.SuggestedCustomBuild!.ProductSlug);
     }
 
+    [Fact]
+    public async Task SearchAndPagination_VietnameseDiacriticsSynonymsAndStable300PlusProducts()
+    {
+        using var factory = await CreateSeededFactoryAsync();
+        using var client = factory.CreateClient();
+
+        // 1. Diacritic / no-diacritic parity
+        var rNoDiac = await client.GetFromJsonAsync<PagedResult<ProductSummaryDto>>("/api/products?search=ban%20phim", JsonOptions);
+        var rDiac = await client.GetFromJsonAsync<PagedResult<ProductSummaryDto>>("/api/products?search=b%C3%A0n%20ph%C3%ADm", JsonOptions);
+        Assert.NotNull(rNoDiac);
+        Assert.NotNull(rDiac);
+        Assert.Equal(rNoDiac.TotalItems, rDiac.TotalItems);
+        Assert.True(rNoDiac.TotalItems >= 2);
+        Assert.Equal(rNoDiac.Items.Select(x => x.Slug), rDiac.Items.Select(x => x.Slug));
+
+        // 2. K75 / K-75 / K 75 normalization parity
+        var rCompact = await client.GetFromJsonAsync<PagedResult<ProductSummaryDto>>("/api/products?search=K75", JsonOptions);
+        var rHyphen = await client.GetFromJsonAsync<PagedResult<ProductSummaryDto>>("/api/products?search=K-75", JsonOptions);
+        var rSpace = await client.GetFromJsonAsync<PagedResult<ProductSummaryDto>>("/api/products?search=K%2075", JsonOptions);
+        Assert.Contains(rCompact!.Items, p => p.Slug == "gearvn-k75-pro");
+        Assert.Contains(rHyphen!.Items, p => p.Slug == "gearvn-k75-pro");
+        Assert.Contains(rSpace!.Items, p => p.Slug == "gearvn-k75-pro");
+
+        // 3. "chuot" ranks actual mice before mousepads
+        var rMouse = await client.GetFromJsonAsync<PagedResult<ProductSummaryDto>>("/api/products?search=chu%E1%BB%99t", JsonOptions);
+        Assert.NotNull(rMouse);
+        Assert.True(rMouse.Items.Count >= 2);
+        Assert.Equal("chuot-gaming", rMouse.Items[0].CategorySlug);
+
+        // 4. Synonym search ("keyboard") finds mechanical keyboards
+        var rSyn = await client.GetFromJsonAsync<PagedResult<ProductSummaryDto>>("/api/products?search=keyboard", JsonOptions);
+        Assert.NotNull(rSyn);
+        Assert.Contains(rSyn.Items, p => p.CategorySlug == "ban-phim-co");
+
+        // 5. Active variant price filter finds K75 titanium variant (1,147,500 VND)
+        var rPrice = await client.GetFromJsonAsync<PagedResult<ProductSummaryDto>>("/api/products?minPrice=1140000&maxPrice=1150000", JsonOptions);
+        Assert.NotNull(rPrice);
+        Assert.Contains(rPrice.Items, p => p.Slug == "gearvn-k75-pro");
+
+        // 6. Seed 300+ extra products to confirm no 250-item truncation & deterministic pagination
+        using (var scope = factory.Services.CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var cat = await db.Categories.FirstAsync(c => c.Slug == "ban-phim-co");
+            var now = DateTime.UtcNow;
+            for (var i = 1; i <= 310; i++)
+            {
+                db.Products.Add(new Gearvn.Core.Entities.Product
+                {
+                    CategoryId = cat.Id,
+                    Slug = $"bulk-keyboard-{i:D3}",
+                    Name = $"Bàn phím Bulk {i:D3}",
+                    Brand = "BulkTest",
+                    BasePrice = 500_000L + i * 1_000L,
+                    Status = "ACTIVE",
+                    CreatedAt = now.AddMinutes(-i),
+                    SearchNormalized = Gearvn.Core.Validation.VietnameseSearchNormalizer.BuildProductSearchText(
+                        $"Bàn phím Bulk {i:D3}", $"bulk-keyboard-{i:D3}", "BulkTest", cat.Name, cat.Slug, null, null)
+                });
+            }
+            await db.SaveChangesAsync();
+        }
+
+        var page1 = await client.GetFromJsonAsync<PagedResult<ProductSummaryDto>>("/api/products?search=bulk&sortBy=price_asc&page=1&pageSize=50", JsonOptions);
+        var page7 = await client.GetFromJsonAsync<PagedResult<ProductSummaryDto>>("/api/products?search=bulk&sortBy=price_asc&page=7&pageSize=50", JsonOptions);
+        Assert.Equal(310, page1!.TotalItems);
+        Assert.Equal(50, page1.Items.Count);
+        Assert.Equal(10, page7!.Items.Count);
+        Assert.Empty(page1.Items.Select(x => x.Id).Intersect(page7.Items.Select(x => x.Id)));
+    }
+
     private static void AssertValidRecommendation(
         GearRecommendResponse? response,
         HashSet<string> validProductSlugs,

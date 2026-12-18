@@ -20,23 +20,22 @@ import {
   Zap,
 } from "lucide-react";
 import { CustomBuildDetailsDisclosure } from "@/components/shared/CustomBuildDetailsDisclosure";
-import { apiFetch, getOrCreateCartSessionId } from "@/lib/api-client";
+import { ApiError, apiFetch, getOrCreateCartSessionId } from "@/lib/api-client";
 import { formatVnd } from "@/lib/format";
 import { resolveCartItemImage } from "@/lib/variant-media";
 import { getPaymentStatusInfo } from "@/lib/status-labels";
+import { VietnamAddressPicker } from "@/components/shared/VietnamAddressPicker";
+import { validateShippingAddressFields } from "@/lib/vn-addresses";
 import type {
+  AvailableVoucherDto,
   CreateOrderRequest,
   OrderDto,
   OrderPaymentStatusDto,
+  OrderQuoteDto,
   SepayWebhookResultDto,
   ShippingAddressDto,
   VoucherValidationDto,
 } from "@/lib/types";
-import {
-  getDistrictSuggestions,
-  getWardSuggestions,
-  VN_PROVINCES,
-} from "@/lib/vn-addresses";
 import { useAuthStore } from "@/stores/auth-store";
 import { useCartStore } from "@/stores/cart-store";
 import { StatusBadge } from "@/components/ui/SurfaceStates";
@@ -62,7 +61,35 @@ type CheckoutFieldKey =
 type CheckoutFieldErrors = Partial<Record<CheckoutFieldKey, string>>;
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const PHONE_PATTERN = /^(0|\+?84)[0-9\s.-]{8,13}$/;
+
+function getOrderTrackStorageKey(orderCode: string): string {
+  return `gearvn_order_track_${orderCode.trim().toUpperCase()}`;
+}
+
+function storeTrackingToken(orderCode: string, token?: string | null): void {
+  if (typeof window === "undefined" || !token) return;
+  try {
+    window.sessionStorage.setItem(getOrderTrackStorageKey(orderCode), token);
+  } catch {
+    // Ignore storage restriction
+  }
+}
+
+function readStoredTrackingToken(orderCode: string): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.sessionStorage.getItem(getOrderTrackStorageKey(orderCode));
+  } catch {
+    return null;
+  }
+}
+
+function createIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `gvn-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+}
 
 export function CheckoutClient() {
   const user = useAuthStore((s) => s.user);
@@ -81,10 +108,16 @@ export function CheckoutClient() {
   const [activeVoucherCode, setActiveVoucherCode] = useState<string | null>(null);
   const [appliedVoucher, setAppliedVoucher] = useState<VoucherValidationDto | null>(null);
   const [isValidatingVoucher, setIsValidatingVoucher] = useState(false);
+  const [showVoucherPicker, setShowVoucherPicker] = useState(false);
+  const [availableVouchers, setAvailableVouchers] = useState<AvailableVoucherDto[]>([]);
+  const [isLoadingVouchers, setIsLoadingVouchers] = useState(false);
+  const [quote, setQuote] = useState<OrderQuoteDto | null>(null);
+  const [isLoadingQuote, setIsLoadingQuote] = useState(false);
 
   const voucherReqSeqRef = useRef(0);
   const voucherAbortRef = useRef<AbortController | null>(null);
   const submitLockRef = useRef(false);
+  const idempotencyRef = useRef<{ fingerprint: string; key: string } | null>(null);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
@@ -116,14 +149,64 @@ export function CheckoutClient() {
   const items = cart?.items ?? [];
   const subtotal = cart?.subtotal ?? 0;
 
-  const districtSuggestions = useMemo(
-    () => getDistrictSuggestions(address.provinceCity),
-    [address.provinceCity],
-  );
-  const wardSuggestions = useMemo(
-    () => getWardSuggestions(address.provinceCity, address.district),
-    [address.provinceCity, address.district],
-  );
+  // Fetch authoritative backend quote (Subtotal, Discount, ShippingFee, GrandTotal, FreeShip)
+  const fetchOrderQuote = useCallback(async (voucherCode: string | null) => {
+    if (subtotal <= 0) {
+      setQuote(null);
+      return;
+    }
+    setIsLoadingQuote(true);
+    try {
+      const res = await apiFetch<OrderQuoteDto>("/api/orders/quote", {
+        method: "POST",
+        trackColdStart: false,
+        body: JSON.stringify({
+          sessionToken: getOrCreateCartSessionId(),
+          voucherCode: voucherCode ?? null,
+        }),
+      });
+      setQuote(res);
+    } catch {
+      // Keep prior quote visible on transient failure
+    } finally {
+      setIsLoadingQuote(false);
+    }
+  }, [subtotal]);
+
+  useEffect(() => {
+    const voucherForQuote = appliedVoucher?.isValid ? appliedVoucher.code : null;
+    void fetchOrderQuote(voucherForQuote);
+  }, [subtotal, cart?.totalQuantity, appliedVoucher?.isValid, appliedVoucher?.code, fetchOrderQuote]);
+
+  const loadAvailableVouchers = useCallback(async () => {
+    if (subtotal <= 0) {
+      setAvailableVouchers([]);
+      return;
+    }
+    setIsLoadingVouchers(true);
+    try {
+      const res = await apiFetch<AvailableVoucherDto[]>("/api/vouchers/available", {
+        method: "POST",
+        trackColdStart: false,
+        body: JSON.stringify({
+          subtotal,
+          guestEmail: user ? null : guestEmail.trim() || null,
+          productSlugs: Array.from(new Set(items.map((i) => i.productSlug).filter(Boolean))),
+        }),
+      });
+      setAvailableVouchers(Array.isArray(res) ? res : []);
+    } catch {
+      setAvailableVouchers([]);
+    } finally {
+      setIsLoadingVouchers(false);
+    }
+  }, [subtotal, user, guestEmail, items]);
+
+  useEffect(() => {
+    if (showVoucherPicker) {
+      void loadAvailableVouchers();
+    }
+  }, [showVoucherPicker, loadAvailableVouchers]);
 
   const validateVoucherAgainstSubtotal = useCallback(
     async (code: string, targetSubtotal: number) => {
@@ -198,9 +281,19 @@ export function CheckoutClient() {
 
     const poll = async () => {
       try {
+        const trackToken =
+          createdOrder.trackingToken ?? readStoredTrackingToken(createdOrder.orderCode);
+        const headers: Record<string, string> = {};
+        if (trackToken) {
+          headers["X-Order-Tracking-Token"] = trackToken;
+        }
         const status = await apiFetch<OrderPaymentStatusDto>(
           `/api/orders/${createdOrder.orderCode}/payment-status`,
-          { trackColdStart: false, skipAuth: true },
+          {
+            trackColdStart: false,
+            skipAuth: !user,
+            headers,
+          },
         );
         setLivePaymentStatus(status);
       } catch {
@@ -210,11 +303,15 @@ export function CheckoutClient() {
 
     const interval = setInterval(() => void poll(), 3000);
     return () => clearInterval(interval);
-  }, [createdOrder, livePaymentStatus?.paymentStatus]);
+  }, [createdOrder, livePaymentStatus?.paymentStatus, user]);
 
-  const discountAmount = appliedVoucher?.isValid ? appliedVoucher.discountAmount : 0;
-  const shippingFee = subtotal >= 1_000_000 || subtotal === 0 ? 0 : 30_000;
-  const estimatedTotal = Math.max(0, subtotal - discountAmount + shippingFee);
+  const displaySubtotal = quote?.subtotal ?? subtotal;
+  const discountAmount = quote?.discountAmount ?? (appliedVoucher?.isValid ? appliedVoucher.discountAmount : 0);
+  const shippingFee = quote?.shippingFee ?? 0;
+  const estimatedTotal = quote?.grandTotal ?? Math.max(0, displaySubtotal - discountAmount + shippingFee);
+  const freeShipProgress = quote
+    ? Math.min(100, Math.max(0, quote.freeShippingProgressPercent))
+    : 0;
 
   const handleSelectSavedAddress = (addrId: string) => {
     setSelectedAddressId(addrId);
@@ -260,51 +357,33 @@ export function CheckoutClient() {
     setIsValidatingVoucher(false);
   };
 
-  const validateSingleField = (field: CheckoutFieldKey, value: string): string | undefined => {
+  const validateSingleField = (
+    field: CheckoutFieldKey,
+    value: string,
+    candidateAddress: ShippingAddressDto = address,
+  ): string | undefined => {
     const trimmed = value.trim();
-    switch (field) {
-      case "guestEmail":
-        if (user) return undefined;
-        if (!trimmed) return "Vui lòng nhập email để nhận mã đơn hàng và hóa đơn.";
-        if (!EMAIL_PATTERN.test(trimmed)) return "Định dạng email chưa hợp lệ.";
-        return undefined;
-      case "receiverName":
-        if (!trimmed) return "Vui lòng nhập họ và tên người nhận.";
-        return undefined;
-      case "phone":
-        if (!trimmed) return "Vui lòng nhập số điện thoại nhận hàng.";
-        if (!PHONE_PATTERN.test(trimmed)) return "Số điện thoại chưa đúng định dạng (ví dụ: 0901234567).";
-        return undefined;
-      case "provinceCity":
-        if (!trimmed) return "Vui lòng chọn hoặc nhập Tỉnh / Thành phố.";
-        return undefined;
-      case "district":
-        if (!trimmed) return "Vui lòng chọn hoặc nhập Quận / Huyện.";
-        return undefined;
-      case "ward":
-        if (!trimmed) return "Vui lòng chọn hoặc nhập Phường / Xã.";
-        return undefined;
-      case "streetDetail":
-        if (!trimmed) return "Vui lòng nhập số nhà và tên đường.";
-        return undefined;
+    if (field === "guestEmail") {
+      if (user) return undefined;
+      if (!trimmed) return "Vui lòng nhập email để nhận mã đơn hàng và hóa đơn.";
+      if (!EMAIL_PATTERN.test(trimmed)) return "Định dạng email chưa hợp lệ.";
+      return undefined;
     }
+    const addrErrors = validateShippingAddressFields(
+      { ...candidateAddress, [field]: value },
+      { allowTwoTierWithoutDistrict: !candidateAddress.district.trim() },
+    );
+    return addrErrors[field];
   };
 
   const validateAllFields = (): CheckoutFieldErrors => {
-    const next: CheckoutFieldErrors = {};
-    const pairs: Array<[CheckoutFieldKey, string]> = [
-      ["guestEmail", guestEmail],
-      ["receiverName", address.receiverName],
-      ["phone", address.phone],
-      ["provinceCity", address.provinceCity],
-      ["district", address.district],
-      ["ward", address.ward],
-      ["streetDetail", address.streetDetail],
-    ];
-    for (const [k, v] of pairs) {
-      const err = validateSingleField(k, v);
-      if (err) next[k] = err;
-    }
+    const next: CheckoutFieldErrors = {
+      ...validateShippingAddressFields(address, {
+        allowTwoTierWithoutDistrict: !address.district.trim(),
+      }),
+    };
+    const emailErr = validateSingleField("guestEmail", guestEmail);
+    if (emailErr) next.guestEmail = emailErr;
     return next;
   };
 
@@ -312,11 +391,21 @@ export function CheckoutClient() {
     setFieldErrors((prev) => ({ ...prev, [field]: validateSingleField(field, value) }));
   };
 
-  const updateAddressField = (field: keyof ShippingAddressDto, value: string) => {
-    setAddress((prev) => ({ ...prev, [field]: value }));
-    if (fieldErrors[field]) {
-      setFieldErrors((prev) => ({ ...prev, [field]: validateSingleField(field, value) }));
-    }
+  const handleAddressChange = (nextAddress: ShippingAddressDto) => {
+    setAddress(nextAddress);
+    setFieldErrors((prev) => ({
+      ...prev,
+      receiverName: prev.receiverName
+        ? validateSingleField("receiverName", nextAddress.receiverName, nextAddress)
+        : undefined,
+      phone: prev.phone ? validateSingleField("phone", nextAddress.phone, nextAddress) : undefined,
+      provinceCity: undefined,
+      district: undefined,
+      ward: undefined,
+      streetDetail: prev.streetDetail
+        ? validateSingleField("streetDetail", nextAddress.streetDetail, nextAddress)
+        : undefined,
+    }));
   };
 
   const handlePlaceOrder = async (e: FormEvent) => {
@@ -360,16 +449,35 @@ export function CheckoutClient() {
         voucherCode: appliedVoucher?.isValid ? appliedVoucher.code : null,
         note: note.trim() || null,
         sessionToken: getOrCreateCartSessionId(),
+        expectedTotalAmount: quote?.grandTotal ?? null,
       };
+
+      const fingerprint = JSON.stringify({
+        items: items.map((i) => ({ id: i.id, q: i.quantity, u: i.unitPrice })),
+        payload,
+      });
+      if (!idempotencyRef.current || idempotencyRef.current.fingerprint !== fingerprint) {
+        idempotencyRef.current = { fingerprint, key: createIdempotencyKey() };
+      }
 
       const order = await apiFetch<OrderDto>("/api/orders", {
         method: "POST",
+        headers: { "Idempotency-Key": idempotencyRef.current.key },
         body: JSON.stringify(payload),
       });
 
+      if (order.trackingToken) {
+        storeTrackingToken(order.orderCode, order.trackingToken);
+      }
+      idempotencyRef.current = null;
       setCreatedOrder(order);
       await fetchCart();
     } catch (err) {
+      if (err instanceof ApiError && err.errorCode === "PRICE_CHANGED") {
+        idempotencyRef.current = null;
+        await fetchCart();
+        await fetchOrderQuote(appliedVoucher?.isValid ? appliedVoucher.code : null);
+      }
       setSubmitError(
         err instanceof Error && !err.message.includes("Failed to fetch")
           ? err.message
@@ -407,9 +515,15 @@ export function CheckoutClient() {
         referenceCode: simRes.referenceCode,
       });
 
+      const trackToken =
+        createdOrder.trackingToken ?? readStoredTrackingToken(createdOrder.orderCode);
       const status = await apiFetch<OrderPaymentStatusDto>(
         `/api/orders/${createdOrder.orderCode}/payment-status`,
-        { trackColdStart: false, skipAuth: true },
+        {
+          trackColdStart: false,
+          skipAuth: !user,
+          headers: trackToken ? { "X-Order-Tracking-Token": trackToken } : {},
+        },
       );
       setLivePaymentStatus(status);
       setCreatedOrder((prev) =>
@@ -445,11 +559,7 @@ export function CheckoutClient() {
       livePaymentStatus?.paymentStatus ?? createdOrder.paymentStatus;
     const isPaid = currentPayStatus === "PAID";
     const payStatusInfo = getPaymentStatusInfo(currentPayStatus);
-    const orderDetailUrl = `/orders/${encodeURIComponent(createdOrder.orderCode)}${
-      createdOrder.guestEmail
-        ? `?email=${encodeURIComponent(createdOrder.guestEmail)}`
-        : ""
-    }`;
+    const orderDetailUrl = `/orders/${encodeURIComponent(createdOrder.orderCode)}`;
 
     return (
       <div className="min-h-screen bg-[#F6F5F2] py-10 text-[#171719] sm:py-14">
@@ -844,7 +954,7 @@ export function CheckoutClient() {
                     required
                     autoComplete="name"
                     value={address.receiverName}
-                    onChange={(e) => updateAddressField("receiverName", e.target.value)}
+                    onChange={(e) => handleAddressChange({ ...address, receiverName: e.target.value })}
                     onBlur={(e) => handleFieldBlur("receiverName", e.target.value)}
                     aria-invalid={Boolean(fieldErrors.receiverName)}
                     aria-describedby={
@@ -879,7 +989,7 @@ export function CheckoutClient() {
                     autoComplete="tel"
                     inputMode="tel"
                     value={address.phone}
-                    onChange={(e) => updateAddressField("phone", e.target.value)}
+                    onChange={(e) => handleAddressChange({ ...address, phone: e.target.value })}
                     onBlur={(e) => handleFieldBlur("phone", e.target.value)}
                     aria-invalid={Boolean(fieldErrors.phone)}
                     aria-describedby={fieldErrors.phone ? "checkout-phone-error" : undefined}
@@ -897,157 +1007,13 @@ export function CheckoutClient() {
                   )}
                 </div>
 
-                <div>
-                  <label
-                    htmlFor="checkout-province"
-                    className="mb-1.5 block text-xs font-semibold text-[#171719]"
-                  >
-                    Tỉnh / Thành phố *
-                  </label>
-                  <input
-                    id="checkout-province"
-                    name="provinceCity"
-                    type="text"
-                    required
-                    list="vn-province-suggestions"
-                    autoComplete="address-level1"
-                    value={address.provinceCity}
-                    onChange={(e) => updateAddressField("provinceCity", e.target.value)}
-                    onBlur={(e) => handleFieldBlur("provinceCity", e.target.value)}
-                    aria-invalid={Boolean(fieldErrors.provinceCity)}
-                    aria-describedby={
-                      fieldErrors.provinceCity ? "checkout-province-error" : undefined
-                    }
-                    placeholder="TP. Hồ Chí Minh"
-                    className={inputClass(Boolean(fieldErrors.provinceCity))}
-                  />
-                  <datalist id="vn-province-suggestions">
-                    {VN_PROVINCES.map((prov) => (
-                      <option key={prov} value={prov} />
-                    ))}
-                  </datalist>
-                  {fieldErrors.provinceCity && (
-                    <p
-                      id="checkout-province-error"
-                      role="alert"
-                      className="mt-1 text-xs font-medium text-[#B91C1C]"
-                    >
-                      {fieldErrors.provinceCity}
-                    </p>
-                  )}
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="checkout-district"
-                    className="mb-1.5 block text-xs font-semibold text-[#171719]"
-                  >
-                    Quận / Huyện *
-                  </label>
-                  <input
-                    id="checkout-district"
-                    name="district"
-                    type="text"
-                    required
-                    list="vn-district-suggestions"
-                    autoComplete="address-level2"
-                    value={address.district}
-                    onChange={(e) => updateAddressField("district", e.target.value)}
-                    onBlur={(e) => handleFieldBlur("district", e.target.value)}
-                    aria-invalid={Boolean(fieldErrors.district)}
-                    aria-describedby={
-                      fieldErrors.district ? "checkout-district-error" : undefined
-                    }
-                    placeholder="Quận 1"
-                    className={inputClass(Boolean(fieldErrors.district))}
-                  />
-                  <datalist id="vn-district-suggestions">
-                    {districtSuggestions.map((d) => (
-                      <option key={d} value={d} />
-                    ))}
-                  </datalist>
-                  {fieldErrors.district && (
-                    <p
-                      id="checkout-district-error"
-                      role="alert"
-                      className="mt-1 text-xs font-medium text-[#B91C1C]"
-                    >
-                      {fieldErrors.district}
-                    </p>
-                  )}
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="checkout-ward"
-                    className="mb-1.5 block text-xs font-semibold text-[#171719]"
-                  >
-                    Phường / Xã *
-                  </label>
-                  <input
-                    id="checkout-ward"
-                    name="ward"
-                    type="text"
-                    required
-                    list="vn-ward-suggestions"
-                    autoComplete="address-level3"
-                    value={address.ward}
-                    onChange={(e) => updateAddressField("ward", e.target.value)}
-                    onBlur={(e) => handleFieldBlur("ward", e.target.value)}
-                    aria-invalid={Boolean(fieldErrors.ward)}
-                    aria-describedby={fieldErrors.ward ? "checkout-ward-error" : undefined}
-                    placeholder="Phường Bến Nghé"
-                    className={inputClass(Boolean(fieldErrors.ward))}
-                  />
-                  <datalist id="vn-ward-suggestions">
-                    {wardSuggestions.map((w) => (
-                      <option key={w} value={w} />
-                    ))}
-                  </datalist>
-                  {fieldErrors.ward && (
-                    <p
-                      id="checkout-ward-error"
-                      role="alert"
-                      className="mt-1 text-xs font-medium text-[#B91C1C]"
-                    >
-                      {fieldErrors.ward}
-                    </p>
-                  )}
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="checkout-street"
-                    className="mb-1.5 block text-xs font-semibold text-[#171719]"
-                  >
-                    Số nhà, tên đường *
-                  </label>
-                  <input
-                    id="checkout-street"
-                    name="streetDetail"
-                    type="text"
-                    required
-                    autoComplete="street-address"
-                    value={address.streetDetail}
-                    onChange={(e) => updateAddressField("streetDetail", e.target.value)}
-                    onBlur={(e) => handleFieldBlur("streetDetail", e.target.value)}
-                    aria-invalid={Boolean(fieldErrors.streetDetail)}
-                    aria-describedby={
-                      fieldErrors.streetDetail ? "checkout-street-error" : undefined
-                    }
-                    placeholder="142 Nguyễn Thị Minh Khai"
-                    className={inputClass(Boolean(fieldErrors.streetDetail))}
-                  />
-                  {fieldErrors.streetDetail && (
-                    <p
-                      id="checkout-street-error"
-                      role="alert"
-                      className="mt-1 text-xs font-medium text-[#B91C1C]"
-                    >
-                      {fieldErrors.streetDetail}
-                    </p>
-                  )}
-                </div>
+                <VietnamAddressPicker
+                  idPrefix="checkout"
+                  value={address}
+                  onChange={handleAddressChange}
+                  errors={fieldErrors}
+                  onBlurField={(field, val) => handleFieldBlur(field, val)}
+                />
 
                 <div className="sm:col-span-2">
                   <label
@@ -1187,9 +1153,19 @@ export function CheckoutClient() {
 
               {/* Voucher */}
               <div className="mt-4 border-t border-[#171719]/10 pt-4">
-                <label htmlFor="checkout-voucher-code" className="mb-1.5 block text-xs font-semibold text-[#595962]">
-                  Mã ưu đãi
-                </label>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label htmlFor="checkout-voucher-code" className="block text-xs font-semibold text-[#595962]">
+                    Mã ưu đãi
+                  </label>
+                  <button
+                    type="button"
+                    data-testid="toggle-voucher-picker"
+                    onClick={() => setShowVoucherPicker((v) => !v)}
+                    className="text-xs font-semibold text-[#C7381E] hover:underline"
+                  >
+                    {showVoucherPicker ? "Ẩn danh sách mã" : "Chọn mã giảm giá"}
+                  </button>
+                </div>
                 <div className="flex items-center gap-2">
                   <div className="relative flex-1">
                     <Ticket className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#595962]" />
@@ -1238,14 +1214,126 @@ export function CheckoutClient() {
                     {appliedVoucher.message}
                   </p>
                 )}
+
+                {showVoucherPicker && (
+                  <div
+                    data-testid="voucher-picker-panel"
+                    className="mt-3 max-h-60 space-y-2 overflow-y-auto rounded-xl border border-[#171719]/12 bg-[#F6F5F2] p-2.5"
+                  >
+                    {isLoadingVouchers ? (
+                      <p className="py-3 text-center text-xs text-[#595962]">
+                        Đang tải mã ưu đãi khả dụng…
+                      </p>
+                    ) : availableVouchers.length === 0 ? (
+                      <p className="py-3 text-center text-xs text-[#595962]">
+                        Hiện chưa có mã giảm giá công khai phù hợp.
+                      </p>
+                    ) : (
+                      availableVouchers.map((v) => {
+                        const isSelected = appliedVoucher?.isValid && appliedVoucher.code === v.code;
+                        return (
+                          <div
+                            key={v.code}
+                            data-testid={`voucher-option-${v.code}`}
+                            className={`rounded-lg border bg-white p-2.5 text-xs ${
+                              isSelected
+                                ? "border-[#C7381E] ring-1 ring-[#C7381E]/30"
+                                : "border-[#171719]/10"
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span className="font-mono-tech font-bold text-[#171719]">
+                                    {v.code}
+                                  </span>
+                                  {v.isBest && (
+                                    <span className="rounded bg-[#C7381E] px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                                      Tốt nhất
+                                    </span>
+                                  )}
+                                </div>
+                                {v.description && (
+                                  <p className="mt-0.5 text-[11px] text-[#595962]">
+                                    {v.description}
+                                  </p>
+                                )}
+                                {v.isEligible ? (
+                                  <p className="mt-1 text-[11px] font-semibold text-[#0F6E4A]">
+                                    Tiết kiệm {formatVnd(v.estimatedDiscount)}
+                                  </p>
+                                ) : (
+                                  <p className="mt-1 text-[11px] text-[#B45309]">
+                                    {v.shortfallAmount > 0
+                                      ? `Mua thêm ${formatVnd(v.shortfallAmount)} để áp dụng`
+                                      : v.ineligibleReason || "Chưa đủ điều kiện"}
+                                  </p>
+                                )}
+                              </div>
+                              {isSelected ? (
+                                <button
+                                  type="button"
+                                  onClick={handleClearVoucher}
+                                  className="shrink-0 rounded-lg border border-[#171719]/20 px-2.5 py-1 text-[11px] font-semibold text-[#595962] hover:text-[#171719]"
+                                >
+                                  Gỡ mã
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={!v.isEligible}
+                                  onClick={() => {
+                                    void handleApplyVoucher(v.code);
+                                    setShowVoucherPicker(false);
+                                  }}
+                                  className="shrink-0 rounded-lg bg-[#171719] px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-[#C7381E] disabled:cursor-not-allowed disabled:opacity-40"
+                                >
+                                  Áp dụng
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                )}
               </div>
+
+              {/* Free Shipping Progress Bar (from Quote API) */}
+              {quote && (
+                <div
+                  data-testid="checkout-freeship-bar"
+                  className="mt-4 rounded-xl border border-[#171719]/10 bg-[#F6F5F2] p-3"
+                >
+                  <div className="mb-1.5 flex items-center justify-between gap-2 text-xs">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-[#171719]">
+                      <Truck className="h-3.5 w-3.5 text-[#C7381E]" />
+                      {quote.isFreeShipping
+                        ? "Đơn hàng đủ điều kiện miễn phí vận chuyển!"
+                        : `Mua thêm ${formatVnd(quote.remainingForFreeShipping)} để miễn phí vận chuyển.`}
+                    </span>
+                    <span className="font-mono-tech text-[11px] font-semibold text-[#C7381E]">
+                      {Math.round(freeShipProgress)}%
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[#171719]/10">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        quote.isFreeShipping ? "bg-[#15803D]" : "bg-[#C7381E]"
+                      }`}
+                      style={{ width: `${freeShipProgress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
 
               {/* Totals */}
               <div className="mt-4 space-y-2 border-t border-[#171719]/10 pt-4 text-sm">
                 <div className="flex justify-between text-[#595962]">
                   <span>Tạm tính</span>
                   <span data-testid="checkout-subtotal" className="tabular-price font-medium text-[#171719]">
-                    {formatVnd(subtotal)}
+                    {formatVnd(displaySubtotal)}
                   </span>
                 </div>
                 {discountAmount > 0 && (
@@ -1259,7 +1347,11 @@ export function CheckoutClient() {
                 <div className="flex justify-between text-[#595962]">
                   <span>Phí vận chuyển</span>
                   <span className="tabular-price font-medium text-[#171719]">
-                    {shippingFee === 0 ? "Miễn phí" : formatVnd(shippingFee)}
+                    {isLoadingQuote && !quote
+                      ? "Đang tính…"
+                      : shippingFee === 0
+                        ? "Miễn phí"
+                        : formatVnd(shippingFee)}
                   </span>
                 </div>
                 <div className="flex justify-between border-t border-[#171719]/10 pt-3 text-base font-bold">

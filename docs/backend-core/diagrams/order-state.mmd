@@ -1,0 +1,14 @@
+stateDiagram-v2
+    [*] --> PENDING: Tạo đơn (COD / SEPAY_VIETQR)
+    PENDING --> CONFIRMED: Xác nhận / SePay PAID
+    PENDING --> CANCELLED: Khách hủy / Admin hủy (hoàn tồn & voucher 1 lần)
+    CONFIRMED --> BUILDING_CUSTOM: Lắp ráp cấu hình 3D
+    CONFIRMED --> SHIPPING: Bàn giao vận chuyển
+    CONFIRMED --> CANCELLED: Khách hủy / Admin hủy (hoàn tồn & voucher 1 lần)
+    BUILDING_CUSTOM --> SHIPPING: Hoàn tất lắp ráp & bàn giao
+    SHIPPING --> DELIVERED: Giao thành công
+    DELIVERED --> COMPLETED: Hoàn tất đơn hàng
+    DELIVERED --> RETURNED: Duyệt yêu cầu đổi trả (nếu áp dụng)
+    CANCELLED --> [*]: SePay tới muộn -> late_payment_reconciliation (không mark PAID)
+    RETURNED --> [*]
+    COMPLETED --> [*]
