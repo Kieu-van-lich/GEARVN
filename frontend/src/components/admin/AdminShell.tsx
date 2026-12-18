@@ -7,6 +7,7 @@ import {
   BarChart3,
   Boxes,
   CalendarCheck2,
+  Cpu,
   Lock,
   LogIn,
   Menu,
@@ -36,6 +37,12 @@ const ADMIN_NAV_ITEMS = [
     label: "Lịch Showroom & QR",
     shortLabel: "Lịch hẹn",
     icon: CalendarCheck2,
+  },
+  {
+    href: "/admin/ai-insights",
+    label: "Thống kê AI & ML",
+    shortLabel: "Thống kê AI",
+    icon: Cpu,
   },
 ] as const;
 

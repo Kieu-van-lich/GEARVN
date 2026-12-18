@@ -39,9 +39,10 @@ import type { PagedResult, ProductDetailDto, ProductSummaryDto } from "@/lib/typ
 import { useCartStore } from "@/stores/cart-store";
 import { ColorSwatches } from "@/components/ui/ColorSwatches";
 import { PriceDisplay } from "@/components/ui/PriceDisplay";
-import { ProductCard } from "@/components/ui/ProductCard";
 import { ErrorBanner } from "@/components/ui/SurfaceStates";
 import { useDialogFocusTrap } from "@/components/ui/useDialogFocusTrap";
+import { RelatedProductsSections } from "@/components/ai/RelatedProductsSections";
+import { recordProductViewSignal } from "@/components/ai/user-profile";
 
 const KIT_INCLUDED_ITEMS: Record<string, string[]> = {
   "gearvn-k75-pro": [
@@ -102,6 +103,13 @@ export function ProductDetailClient({ slug }: { slug: string }) {
       }
 
       setIsLoading(false);
+
+      // Record lightweight local view signal for session-based personalization
+      recordProductViewSignal(
+        data.slug,
+        data.categorySlug,
+        matched?.effectivePrice ?? data.basePrice,
+      );
 
       // Load related products in same category without blocking main paint
       void apiFetch<PagedResult<ProductSummaryDto>>(
@@ -811,23 +819,13 @@ export function ProductDetailClient({ slug }: { slug: string }) {
           </div>
         </div>
 
-        {/* Related Products */}
-        {relatedProducts.length > 0 && (
-          <section className="mt-14 border-t border-[#171719]/10 pt-10">
-            <h2 className="mb-6 font-heading text-2xl font-bold text-[#171719]">
-              Sản phẩm cùng nhóm {product.categoryName}
-            </h2>
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-4">
-              {relatedProducts.map((rel) => (
-                <ProductCard
-                  key={rel.slug}
-                  product={rel}
-                  onQuickAdd={(variantId) => void addItem({ variantId, quantity: 1 })}
-                />
-              ))}
-            </div>
-          </section>
-        )}
+        {/* AI Similar & Complementary Recommendations */}
+        <RelatedProductsSections
+          productSlug={product.slug}
+          categorySlug={product.categorySlug}
+          fallbackSimilar={relatedProducts}
+          onQuickAdd={(variantId) => void addItem({ variantId, quantity: 1 })}
+        />
       </div>
 
       {/* Mobile Sticky Purchase Bar (safe-area, does not overlap content thanks to pb-28) */}

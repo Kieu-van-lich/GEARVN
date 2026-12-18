@@ -45,15 +45,18 @@ public class AdminCatalogService : IAdminCatalogService
     private readonly AppDbContext _db;
     private readonly IConfiguration? _configuration;
     private readonly ILogger<AdminCatalogService>? _logger;
+    private readonly IAiCatalogSyncService? _aiCatalogSync;
 
     public AdminCatalogService(
         AppDbContext db,
         IConfiguration? configuration = null,
-        ILogger<AdminCatalogService>? logger = null)
+        ILogger<AdminCatalogService>? logger = null,
+        IAiCatalogSyncService? aiCatalogSync = null)
     {
         _db = db;
         _configuration = configuration;
         _logger = logger;
+        _aiCatalogSync = aiCatalogSync;
     }
 
     public async Task<List<AdminCategoryDto>> GetCategoriesAsync(CancellationToken ct = default)
@@ -159,6 +162,7 @@ public class AdminCatalogService : IAdminCatalogService
 
         _db.Categories.Add(category);
         await _db.SaveChangesAsync(ct);
+        _aiCatalogSync?.TriggerBackgroundSync("admin-category-create");
 
         return CommerceResult<AdminCategoryDto>.Success(201, new AdminCategoryDto
         {
@@ -456,6 +460,7 @@ public class AdminCatalogService : IAdminCatalogService
 
         _db.Products.Add(product);
         await _db.SaveChangesAsync(ct);
+        _aiCatalogSync?.TriggerBackgroundSync("admin-product-create");
 
         var created = await LoadAdminProductByIdAsync(product.Id, ct);
         return CommerceResult<AdminProductSummaryDto>.Success(201, created!);
@@ -587,6 +592,7 @@ public class AdminCatalogService : IAdminCatalogService
         }
 
         await _db.SaveChangesAsync(ct);
+        _aiCatalogSync?.TriggerBackgroundSync("admin-product-update");
 
         var updated = await LoadAdminProductByIdAsync(product.Id, ct);
         return CommerceResult<AdminProductSummaryDto>.Success(200, updated!);
@@ -1166,6 +1172,7 @@ public class AdminCatalogService : IAdminCatalogService
 
         _db.CustomComponents.Add(entity);
         await _db.SaveChangesAsync(ct);
+        _aiCatalogSync?.TriggerBackgroundSync("admin-component-create");
 
         var created = await _db.CustomComponents
             .AsNoTracking()
@@ -1229,6 +1236,7 @@ public class AdminCatalogService : IAdminCatalogService
         }
 
         await _db.SaveChangesAsync(ct);
+        _aiCatalogSync?.TriggerBackgroundSync("admin-component-update");
         return CommerceResult<AdminCustomComponentDto>.Success(200, MapToAdminComponentDto(component));
     }
 
@@ -1242,6 +1250,7 @@ public class AdminCatalogService : IAdminCatalogService
 
         component.IsActive = false;
         await _db.SaveChangesAsync(ct);
+        _aiCatalogSync?.TriggerBackgroundSync("admin-component-deactivate");
         return CommerceResult<bool>.Success(204, true);
     }
 

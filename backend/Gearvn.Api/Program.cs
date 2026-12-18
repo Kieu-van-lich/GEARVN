@@ -56,6 +56,9 @@ builder.Services.AddScoped<IAuthService, AuthService>();
 
 // Catalog & Contract-First AI Advisor services
 builder.Services.AddScoped<ICatalogService, CatalogService>();
+builder.Services.AddSingleton<AiObservabilityStore>();
+builder.Services.AddSingleton<IAiCatalogSyncService, AiCatalogSyncService>();
+builder.Services.AddHostedService<AiCatalogSyncHostedService>();
 builder.Services.AddScoped<MockAiAdvisorService>();
 var useRemoteAi = builder.Configuration.GetValue<bool>("AiService:UseRemote");
 if (useRemoteAi)

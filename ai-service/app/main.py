@@ -1,13 +1,26 @@
-import os
+"""
+GEARVN Atelier — FastAPI Machine Learning Service (v2.0 Hybrid Engine).
+Backward-compatible with all existing endpoints while adding Dynamic Catalog Sync,
+3D Build Optimization, Setup Bundle Optimization, Similar/Complementary separation,
+Multi-turn Vietnamese Chat, Feedback Telemetry, and Fail-Closed Security.
+"""
+from __future__ import annotations
+
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.core.config import MAX_CATALOG_ITEMS, MAX_MESSAGE_LENGTH, MODEL_VERSION, SIMILAR_MODEL_ID
+from app.core.security import validate_component_codes, validate_slug, verify_api_key
+from app.nlp.budget_parser import parse_vi_budget
+from app.nlp.vietnamese import extract_vi_preferences
 from app.recommender import GearTfidfRecommender
 
 _recommender: GearTfidfRecommender | None = None
+MAX_BODY_BYTES = 2 * 1024 * 1024  # 2 MB request cap
 
 
 def get_recommender() -> GearTfidfRecommender:
@@ -17,50 +30,81 @@ def get_recommender() -> GearTfidfRecommender:
     return _recommender
 
 
+def reset_recommender_for_tests(engine: GearTfidfRecommender | None = None) -> None:
+    global _recommender
+    _recommender = engine
+
+
 @asynccontextmanager
 async def lifespan(application: FastAPI):
     engine = get_recommender()
     application.state.recommender = engine
-    print(f"[ai-service] Lifespan ready (TF-IDF loaded: {engine.item_count} products)")
+    print(f"[ai-service] Lifespan ready ({MODEL_VERSION}, indexed: {engine.item_count} products)")
     yield
     print("[ai-service] Shutting down")
 
 
 app = FastAPI(
     title="GEARVN Gear AI / ML Service",
-    version="1.0.0",
+    version="2.0.0",
     lifespan=lifespan,
 )
 
 
-def verify_api_key(x_api_key: str | None = Header(default=None, alias="X-API-Key")) -> None:
-    expected = os.getenv("AI_API_KEY", "").strip()
-    if not expected:
-        # Allow local development when AI_API_KEY is intentionally unset.
-        return
-    if x_api_key != expected:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid X-API-Key header",
+@app.middleware("http")
+async def limit_request_size(request: Request, call_next):
+    cl = request.headers.get("content-length")
+    if cl and cl.isdigit() and int(cl) > MAX_BODY_BYTES:
+        return JSONResponse(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            content={"detail": "Request payload exceeds maximum allowed size (2MB)."},
         )
+    return await call_next(request)
+
+
+# ---------------------------------------------------------------------------
+# Request / Response Schemas (camelCase & snake_case compatible)
+# ---------------------------------------------------------------------------
+
+class CatalogSyncRequest(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    catalog_version: str | None = Field(default=None, alias="catalogVersion")
+    products: list[dict[str, Any]] = Field(default_factory=list, max_length=MAX_CATALOG_ITEMS)
 
 
 class ChatRequest(BaseModel):
-    message: str = Field(..., min_length=1, max_length=1000)
+    model_config = ConfigDict(populate_by_name=True)
+
+    message: str = Field(..., min_length=1, max_length=MAX_MESSAGE_LENGTH)
     history: list[dict[str, str]] = Field(default_factory=list)
-    budget_vnd: int | None = None
+    budget_vnd: int | None = Field(default=None, alias="budgetVnd")
+    user_profile: dict[str, Any] | None = Field(default=None, alias="userProfile")
 
 
 class RecommendRequest(BaseModel):
-    product_slug: str = Field(..., min_length=1)
+    model_config = ConfigDict(populate_by_name=True)
+
+    product_slug: str = Field(..., min_length=1, alias="productSlug")
     category: str | None = None
     limit: int = Field(default=4, ge=1, le=12)
 
 
 class Suggest3DBuildRequest(BaseModel):
-    product_slug: str = Field(..., min_length=1)
-    prompt: str = Field(..., min_length=2, max_length=500)
-    budget_vnd: int | None = None
+    model_config = ConfigDict(populate_by_name=True)
+
+    product_slug: str = Field(..., min_length=1, alias="productSlug")
+    category_slug: str | None = Field(default=None, alias="categorySlug")
+    prompt: str | None = Field(default=None, max_length=500)
+    game_genres: list[str] = Field(default_factory=list, alias="gameGenres")
+    grip_style: str | None = Field(default=None, alias="gripStyle")
+    sound_preference: str | None = Field(default=None, alias="soundPreference")
+    budget_vnd: int | None = Field(default=None, ge=0, alias="budgetVnd")
+    preferred_color: str | None = Field(default=None, alias="preferredColor")
+    selected_component_codes: list[str] = Field(default_factory=list, alias="selectedComponentCodes")
+    locked_component_codes: list[str] = Field(default_factory=list, alias="lockedComponentCodes")
+    optimization_mode: str = Field(default="balanced", alias="optimizationMode")
+    preserve_selected_components: bool = Field(default=False, alias="preserveSelectedComponents")
 
 
 class GearRecommendRequest(BaseModel):
@@ -71,140 +115,233 @@ class GearRecommendRequest(BaseModel):
     sound_preference: str | None = Field(default=None, alias="soundPreference")
     budget_vnd: int = Field(default=0, ge=0, alias="budgetVnd")
     category_slug: str | None = Field(default=None, alias="categorySlug")
+    product_slug: str | None = Field(default=None, alias="productSlug")
+    preferred_color: str | None = Field(default=None, alias="preferredColor")
+    free_text: str | None = Field(default=None, max_length=500, alias="freeText")
+    user_profile: dict[str, Any] | None = Field(default=None, alias="userProfile")
+    limit: int = Field(default=3, ge=1, le=10)
 
 
-class RecommendedProductDto(BaseModel):
+class BundleRecommendRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    slug: str
-    match_score: float = Field(..., alias="matchScore")
-    reason: str
+    required_categories: list[str] = Field(default_factory=list, alias="requiredCategories")
+    total_budget_vnd: int = Field(default=0, ge=0, alias="totalBudgetVnd")
+    game_genres: list[str] = Field(default_factory=list, alias="gameGenres")
+    grip_style: str | None = Field(default=None, alias="gripStyle")
+    sound_preference: str | None = Field(default=None, alias="soundPreference")
+    locked_slugs: list[str] = Field(default_factory=list, alias="lockedSlugs")
+    query_text: str = Field(default="", max_length=500, alias="queryText")
 
 
-class SuggestedCustomBuildDto(BaseModel):
+class FeedbackRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    product_slug: str = Field(..., alias="productSlug")
-    component_codes: list[str] = Field(default_factory=list, alias="componentCodes")
+    recommendation_id: str | None = Field(default=None, alias="recommendationId")
+    product_slug: str | None = Field(default=None, alias="productSlug")
+    feedback_type: str = Field(..., min_length=1, max_length=64, alias="feedbackType")
+    rank_position: int | None = Field(default=None, ge=1, le=20, alias="rankPosition")
 
 
-class GearRecommendResponse(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    source: str
-    summary_reason: str = Field(..., alias="summaryReason")
-    recommended_products: list[RecommendedProductDto] = Field(
-        default_factory=list, alias="recommendedProducts"
-    )
-    suggested_custom_build: SuggestedCustomBuildDto | None = Field(
-        default=None, alias="suggestedCustomBuild"
-    )
-
+# ---------------------------------------------------------------------------
+# Health Endpoints (Liveness + Readiness + Backward-Compatible /health)
+# ---------------------------------------------------------------------------
 
 @app.get("/health")
 def health_check() -> dict[str, Any]:
+    return get_recommender().health_payload()
+
+
+@app.get("/health/live")
+def health_live() -> dict[str, str]:
+    return {"status": "alive"}
+
+
+@app.get("/health/ready")
+def health_ready() -> dict[str, Any]:
+    payload = get_recommender().health_payload()
+    if not payload["modelReady"]:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Model not ready.")
+    return payload
+
+
+# ---------------------------------------------------------------------------
+# Internal Authenticated ML Endpoints
+# ---------------------------------------------------------------------------
+
+@app.post("/internal/catalog/sync", dependencies=[Depends(verify_api_key)])
+def sync_catalog(payload: CatalogSyncRequest) -> dict[str, Any]:
     engine = get_recommender()
-    return {
-        "status": "ok",
-        "service": "gearvn-ai-service",
-        "phase": "phase-5-ml-ready",
-        "tfidf_ready": True,
-        "indexed_items": engine.item_count,
-    }
+    try:
+        info = engine.sync_catalog(payload.products, catalog_version=payload.catalog_version)
+        return {"status": "synced", **info}
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+
+@app.get("/internal/metrics", dependencies=[Depends(verify_api_key)])
+def internal_metrics() -> dict[str, Any]:
+    return get_recommender().metrics_snapshot()
+
+
+@app.post("/internal/recommend-gear", dependencies=[Depends(verify_api_key)])
+def recommend_gear(payload: GearRecommendRequest) -> dict[str, Any]:
+    cat_slug = validate_slug(payload.category_slug, "categorySlug")
+    prod_slug = validate_slug(payload.product_slug, "productSlug")
+    engine = get_recommender()
+    return engine.recommend_gear(
+        game_genres=payload.game_genres,
+        grip_style=payload.grip_style,
+        sound_preference=payload.sound_preference,
+        budget_vnd=payload.budget_vnd,
+        category_slug=cat_slug,
+        product_slug=prod_slug,
+        preferred_color=payload.preferred_color,
+        free_text=payload.free_text,
+        user_profile=payload.user_profile,
+        limit=payload.limit,
+    )
 
 
 @app.post("/internal/chat", dependencies=[Depends(verify_api_key)])
 def chat_advisor(payload: ChatRequest) -> dict[str, Any]:
     engine = get_recommender()
-    msg_low = payload.message.lower()
-    inferred_genres = [w for w in ("fps", "valorant", "cs2", "moba", "work", "audio") if w in msg_low]
-    inferred_sound = next((s for s in ("thock", "clack", "creamy", "silent") if s in msg_low), None)
-    result = engine.recommend_gear(
-        game_genres=inferred_genres,
-        sound_preference=inferred_sound,
-        budget_vnd=payload.budget_vnd or 0,
+    return engine.chat(
+        message=payload.message,
+        history=payload.history,
+        budget_vnd=payload.budget_vnd,
+        user_profile=payload.user_profile,
     )
-    suggested_slugs = [p["slug"] for p in result["recommendedProducts"]]
-    return {
-        "reply": result["summaryReason"],
-        "received_message": payload.message,
-        "suggested_slugs": suggested_slugs,
-        "suggested_custom_build": result["suggestedCustomBuild"],
-    }
 
 
 @app.post("/internal/recommend", dependencies=[Depends(verify_api_key)])
 def recommend_products(payload: RecommendRequest) -> dict[str, Any]:
+    prod_slug = validate_slug(payload.product_slug, "product_slug") or payload.product_slug
+    cat = validate_slug(payload.category, "category")
     engine = get_recommender()
-    slugs = engine.recommend_similar(
-        product_slug=payload.product_slug,
-        category=payload.category,
+    items = engine.recommend_similar(
+        product_slug=prod_slug,
+        category=cat,
         limit=payload.limit,
     )
     return {
-        "base_product": payload.product_slug,
-        "recommended_slugs": slugs,
-        "model": "tfidf-cosine-v1",
+        "base_product": prod_slug,
+        "recommended_slugs": [it["slug"] for it in items],
+        "items": items,
+        "model": SIMILAR_MODEL_ID,
+        "modelVersion": MODEL_VERSION,
+        "catalogVersion": engine.catalog_version,
+    }
+
+
+@app.post("/internal/recommend-similar", dependencies=[Depends(verify_api_key)])
+def recommend_similar_endpoint(payload: RecommendRequest) -> dict[str, Any]:
+    prod_slug = validate_slug(payload.product_slug, "productSlug") or payload.product_slug
+    cat = validate_slug(payload.category, "category")
+    engine = get_recommender()
+    items = engine.recommend_similar(product_slug=prod_slug, category=cat, limit=payload.limit)
+    return {
+        "baseProductSlug": prod_slug,
+        "modelVersion": MODEL_VERSION,
+        "catalogVersion": engine.catalog_version,
+        "items": items,
+    }
+
+
+@app.post("/internal/recommend-complementary", dependencies=[Depends(verify_api_key)])
+def recommend_complementary_endpoint(payload: RecommendRequest) -> dict[str, Any]:
+    prod_slug = validate_slug(payload.product_slug, "productSlug") or payload.product_slug
+    engine = get_recommender()
+    items = engine.recommend_complementary(product_slug=prod_slug, limit=payload.limit)
+    return {
+        "baseProductSlug": prod_slug,
+        "sectionLabel": "Có thể dùng cùng",
+        "modelVersion": MODEL_VERSION,
+        "catalogVersion": engine.catalog_version,
+        "items": items,
     }
 
 
 @app.post("/internal/suggest-3d-build", dependencies=[Depends(verify_api_key)])
 def suggest_3d_build(payload: Suggest3DBuildRequest) -> dict[str, Any]:
-    engine = get_recommender()
-    prompt_low = payload.prompt.lower()
-    sound = next((s for s in ("thock", "clack", "creamy", "silent") if s in prompt_low), None)
-    genres = [w for w in ("fps", "valorant", "cs2", "audio", "mastering", "work") if w in prompt_low]
-    grip = next((g for g in ("claw", "fingertip", "palm") if g in prompt_low), None)
+    prod_slug = validate_slug(payload.product_slug, "productSlug") or payload.product_slug
+    selected_codes = validate_component_codes(payload.selected_component_codes)
+    locked_codes = validate_component_codes(payload.locked_component_codes)
 
-    preset = engine.build_custom_preset(
-        product_slug=payload.product_slug,
+    sound = payload.sound_preference
+    genres = list(payload.game_genres)
+    grip = payload.grip_style
+    budget = payload.budget_vnd or 0
+    color = payload.preferred_color
+
+    if payload.prompt and payload.prompt.strip():
+        prefs = extract_vi_preferences(payload.prompt)
+        parsed_budget = parse_vi_budget(payload.prompt)
+        if not sound and prefs.sound_preference:
+            sound = prefs.sound_preference
+        if not genres and prefs.game_genres:
+            genres = prefs.game_genres
+        if not grip and prefs.grip_style:
+            grip = prefs.grip_style
+        if not color and prefs.preferred_color:
+            color = prefs.preferred_color
+        if budget <= 0 and parsed_budget.effective_max_vnd > 0:
+            budget = parsed_budget.effective_max_vnd
+
+    engine = get_recommender()
+    res = engine.build_custom_preset(
+        product_slug=prod_slug,
         sound_preference=sound,
         game_genres=genres,
         grip_style=grip,
-        budget_vnd=payload.budget_vnd or 0,
+        budget_vnd=budget,
+        preferred_color=color,
+        selected_component_codes=selected_codes,
+        locked_component_codes=locked_codes,
+        optimization_mode=payload.optimization_mode,
+        preserve_selected_components=payload.preserve_selected_components,
     )
+    primary = res.get("recommendedBuild")
     return {
-        "product_slug": preset["productSlug"],
-        "prompt": payload.prompt,
-        "component_codes": preset["componentCodes"],
-        "note": "Cấu hình tối ưu tương thích sinh bởi mô hình GEARVN TF-IDF.",
+        "product_slug": res["productSlug"],
+        "productSlug": res["productSlug"],
+        "prompt": payload.prompt or "",
+        "component_codes": primary["componentCodes"] if primary else [],
+        "componentCodes": primary["componentCodes"] if primary else [],
+        "note": res["summaryReason"],
+        "modelVersion": MODEL_VERSION,
+        "catalogVersion": engine.catalog_version,
+        **res,
     }
 
 
-@app.post(
-    "/internal/recommend-gear",
-    dependencies=[Depends(verify_api_key)],
-    response_model=GearRecommendResponse,
-    response_model_by_alias=True,
-)
-def recommend_gear(payload: GearRecommendRequest) -> GearRecommendResponse:
+@app.post("/internal/recommend-bundle", dependencies=[Depends(verify_api_key)])
+def recommend_bundle(payload: BundleRecommendRequest) -> dict[str, Any]:
+    cats = [validate_slug(c, "requiredCategories") for c in payload.required_categories if c and c.strip()]
+    locked = [validate_slug(s, "lockedSlugs") for s in payload.locked_slugs if s and s.strip()]
     engine = get_recommender()
-    result = engine.recommend_gear(
+    res = engine.recommend_bundle(
+        required_categories=[c for c in cats if c],
+        total_budget_vnd=payload.total_budget_vnd,
         game_genres=payload.game_genres,
         grip_style=payload.grip_style,
         sound_preference=payload.sound_preference,
-        budget_vnd=payload.budget_vnd,
-        category_slug=payload.category_slug,
+        locked_slugs=[s for s in locked if s],
+        query_text=payload.query_text,
     )
+    return {
+        "modelVersion": MODEL_VERSION,
+        "catalogVersion": engine.catalog_version,
+        **res,
+    }
 
-    suggested = result.get("suggestedCustomBuild")
-    return GearRecommendResponse(
-        source=result["source"],
-        summary_reason=result["summaryReason"],
-        recommended_products=[
-            RecommendedProductDto(
-                slug=p["slug"],
-                match_score=p["matchScore"],
-                reason=p["reason"],
-            )
-            for p in result["recommendedProducts"]
-        ],
-        suggested_custom_build=(
-            SuggestedCustomBuildDto(
-                product_slug=suggested["productSlug"],
-                component_codes=suggested["componentCodes"],
-            )
-            if suggested
-            else None
-        ),
-    )
+
+@app.post("/internal/feedback", dependencies=[Depends(verify_api_key)])
+def submit_feedback(payload: FeedbackRequest) -> dict[str, Any]:
+    engine = get_recommender()
+    engine.record_feedback(payload.feedback_type)
+    return {
+        "status": "recorded",
+        "modelVersion": MODEL_VERSION,
+        "catalogVersion": engine.catalog_version,
+    }

@@ -13,12 +13,17 @@ import {
   Cpu,
   Info,
   Loader2,
+  Lock,
   Minimize2,
   Maximize2,
+  RotateCcw,
   Share2,
   ShoppingBag,
+  Sparkles,
+  Unlock,
   Volume2,
   VolumeX,
+  X,
 } from "lucide-react";
 import type { CameraPreset } from "@/components/studio/Studio3DCanvas";
 import {
@@ -38,16 +43,18 @@ import { apiFetch } from "@/lib/api-client";
 import { formatVnd } from "@/lib/format";
 import { resolveStudioPreviewMedia } from "@/lib/variant-media";
 import type {
+  AiOptimizedBuildDto,
+  AiSuggest3DBuildRequest,
+  AiSuggest3DBuildResponse,
   CalculatePriceRequest,
   CalculatePriceResponse,
   CustomComponentGroupDto,
   CustomComponentOptionDto,
   CustomizerCatalogDto,
-  GearRecommendRequest,
-  GearRecommendResponse,
   SaveConfigurationRequest,
   SavedConfigurationDto,
 } from "@/lib/types";
+import { sendAiSignalNonBlocking } from "@/components/ai/user-profile";
 import { useCartStore } from "@/stores/cart-store";
 
 const Studio3DCanvas = dynamic(
@@ -293,6 +300,8 @@ export function Studio3DClient({ slug }: { slug: string }) {
   const buildParam = searchParams.get("build");
   const codesParam = searchParams.get("codes");
   const variantParam = searchParams.get("variant");
+  const toneParam = searchParams.get("tone");
+  const budgetParam = searchParams.get("budget");
 
   const [catalog, setCatalog] = useState<CustomizerCatalogDto | null>(() =>
     findOfflineCatalog(slug),
@@ -324,7 +333,29 @@ export function Studio3DClient({ slug }: { slug: string }) {
   const [presetVersion, setPresetVersion] = useState(0);
   const [autoRotate, setAutoRotate] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [aiTonePref, setAiTonePref] = useState<"thock" | "clack" | "creamy" | "silent">("thock");
+  const [aiTonePref, setAiTonePref] = useState<"thock" | "clack" | "creamy" | "silent">(() => {
+    const normalized = toneParam?.trim().toLowerCase();
+    if (
+      normalized === "thock" ||
+      normalized === "clack" ||
+      normalized === "creamy" ||
+      normalized === "silent"
+    ) {
+      return normalized;
+    }
+    return "thock";
+  });
+  const [aiMode, setAiMode] = useState<string>("balanced");
+  const [aiBudgetVnd, setAiBudgetVnd] = useState<number>(() => {
+    const parsed = budgetParam ? Number(budgetParam) : NaN;
+    if (Number.isFinite(parsed) && parsed > 0) return parsed;
+    const initial = findOfflineCatalog(slug);
+    return Math.max((initial?.basePrice ?? 3_500_000) + 2_500_000, 6_000_000);
+  });
+  const [lockedCodes, setLockedCodes] = useState<string[]>([]);
+  const [aiBuildResponse, setAiBuildResponse] = useState<AiSuggest3DBuildResponse | null>(null);
+  const [selectedAiBuildIdx, setSelectedAiBuildIdx] = useState<number>(0);
+  const [previousCodesBeforeAi, setPreviousCodesBeforeAi] = useState<string[] | null>(null);
 
   const [isSaving, setIsSaving] = useState(false);
   const [isAddingCart, setIsAddingCart] = useState(false);
@@ -341,6 +372,7 @@ export function Studio3DClient({ slug }: { slug: string }) {
   const dirtyAfterSaveRef = useRef(false);
   const catalogSeqRef = useRef(0);
   const pricingSeqRef = useRef(0);
+  const aiAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     return () => {
@@ -358,6 +390,10 @@ export function Studio3DClient({ slug }: { slug: string }) {
       setIsCatalogLoading(true);
       setStatusNotice(null);
       setAiMessage(null);
+      setAiBuildResponse(null);
+      setSelectedAiBuildIdx(0);
+      setPreviousCodesBeforeAi(null);
+      setLockedCodes([]);
       setServerPricing(null);
       setOpenStepIndex(0);
 
@@ -624,42 +660,97 @@ export function Studio3DClient({ slug }: { slug: string }) {
     [explodeFactor],
   );
 
+  // Sync URL ?tone= and ?budget= updates cleanly when navigating from AI Advisor
+  useEffect(() => {
+    const normalized = toneParam?.trim().toLowerCase();
+    if (
+      normalized === "thock" ||
+      normalized === "clack" ||
+      normalized === "creamy" ||
+      normalized === "silent"
+    ) {
+      setAiTonePref(normalized);
+    }
+    const parsedBudget = budgetParam ? Number(budgetParam) : NaN;
+    if (Number.isFinite(parsedBudget) && parsedBudget > 0) {
+      setAiBudgetVnd(parsedBudget);
+    } else if (catalog) {
+      setAiBudgetVnd(Math.max(catalog.basePrice + 2_500_000, 6_000_000));
+    }
+  }, [budgetParam, catalog, toneParam]);
+
+  const optionNameByCode = useMemo(() => {
+    const map: Record<string, { name: string; groupLabel: string; priceDelta: number }> = {};
+    if (!catalog) return map;
+    for (const g of catalog.groups) {
+      const cleanGroup = g.label.replace(/^\d+\.\s*/, "");
+      for (const opt of g.options) {
+        map[opt.code.toLowerCase()] = {
+          name: opt.name,
+          groupLabel: cleanGroup,
+          priceDelta: opt.priceDelta,
+        };
+      }
+    }
+    return map;
+  }, [catalog]);
+
+  const toggleLockCode = useCallback((code: string) => {
+    setLockedCodes((prev) => {
+      const exists = prev.some((c) => c.toLowerCase() === code.toLowerCase());
+      if (exists) return prev.filter((c) => c.toLowerCase() !== code.toLowerCase());
+      return [...prev, code];
+    });
+  }, []);
+
   const handleAiSuggestBuild = useCallback(async () => {
     if (!catalog) return;
+    aiAbortRef.current?.abort();
+    const controller = new AbortController();
+    aiAbortRef.current = controller;
+
     setIsAiLoading(true);
     setStatusNotice(null);
+    setAiMessage(null);
 
     try {
-      const req: GearRecommendRequest = {
-        gameGenres:
-          catalog.model3DType === "MOUSE_PRO" ? ["FPS", "Esports"] : ["FPS", "Custom Typing"],
+      const categorySlug =
+        catalog.model3DType === "HEADPHONE_ARC"
+          ? "tai-nghe"
+          : catalog.model3DType === "MOUSE_PRO"
+            ? "chuot-gaming"
+            : "ban-phim-co";
+
+      const req: AiSuggest3DBuildRequest = {
+        productSlug: catalog.productSlug,
+        categorySlug,
         soundPreference: isKeyboard ? aiTonePref : null,
-        gripStyle: catalog.model3DType === "MOUSE_PRO" ? "Claw" : null,
-        budgetVnd: Math.max(catalog.basePrice + 2_500_000, 6_500_000),
-        categorySlug:
-          catalog.model3DType === "HEADPHONE_ARC"
-            ? "tai-nghe"
-            : catalog.model3DType === "MOUSE_PRO"
-              ? "chuot-gaming"
-              : "ban-phim-co",
+        budgetVnd: aiBudgetVnd,
+        selectedComponentCodes: selectedCodes,
+        lockedComponentCodes: lockedCodes,
+        optimizationMode: aiMode,
+        preserveSelectedComponents: lockedCodes.length > 0 || aiMode === "preserve",
       };
 
-      const res = await apiFetch<GearRecommendResponse>("/api/ai/recommend-gear", {
+      const res = await apiFetch<AiSuggest3DBuildResponse>("/api/ai/suggest-3d-build", {
         method: "POST",
         body: JSON.stringify(req),
         trackColdStart: false,
+        signal: controller.signal,
       });
 
-      const aiCodes = res.suggestedCustomBuild?.componentCodes ?? [];
-      if (aiCodes.length > 0) {
-        const merged = mergeCodesWithDefaults(catalog, aiCodes);
-        setSelectedCodes(merged);
-        setSavedShareCode(null);
-        setSavedConfigId(null);
-        dirtyAfterSaveRef.current = true;
-      }
-      setAiMessage(res.summaryReason || "Đã áp dụng cấu hình gợi ý.");
-    } catch {
+      if (controller.signal.aborted) return;
+
+      setAiBuildResponse(res);
+      setSelectedAiBuildIdx(0);
+      setAiMessage(
+        res.summaryReason ||
+          (res.builds.length > 0
+            ? "Đã tạo phương án phối linh kiện. Xem trước thay đổi và bấm Áp dụng khi ưng ý."
+            : "Không tìm thấy cấu hình phù hợp trong ngân sách này."),
+      );
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") return;
       const catalogFallbacks = CURATED_AI_FALLBACKS[catalog.productSlug];
       const preset =
         catalogFallbacks?.[aiTonePref] ??
@@ -667,16 +758,105 @@ export function Studio3DClient({ slug }: { slug: string }) {
         Object.values(catalogFallbacks || {})[0];
       if (preset) {
         const merged = mergeCodesWithDefaults(catalog, preset.codes);
-        setSelectedCodes(merged);
-        setSavedShareCode(null);
-        setSavedConfigId(null);
-        dirtyAfterSaveRef.current = true;
-        setAiMessage(preset.reason);
+        const evalLocal = evaluateConfigurationLocally(catalog, merged);
+        if (aiBudgetVnd > 0 && evalLocal.totalPrice > aiBudgetVnd) {
+          setAiBuildResponse({
+            source: "studio-offline-preview",
+            status: "budget_exceeded",
+            productSlug: catalog.productSlug,
+            productName: catalog.productName,
+            compatible: true,
+            summaryReason: `Cấu hình tối thiểu cho ${catalog.productName} từ ${formatVnd(catalog.basePrice)}. Vui lòng tăng ngân sách để AI tối ưu linh kiện.`,
+            builds: [],
+            minRequiredBudget: catalog.basePrice,
+          });
+          setAiMessage(
+            `Ngân sách ${formatVnd(aiBudgetVnd)} chưa đủ cho cấu hình này. Mức khởi điểm của ${catalog.productName} là ${formatVnd(catalog.basePrice)}.`,
+          );
+        } else {
+          const fallbackBuild: AiOptimizedBuildDto = {
+            tier: "recommended",
+            label: "Đề xuất tiêu chuẩn",
+            productSlug: catalog.productSlug,
+            componentCodes: merged,
+            changedComponentCodes: merged.filter(
+              (c) => !selectedCodes.some((s) => s.toLowerCase() === c.toLowerCase()),
+            ),
+            basePrice: evalLocal.basePrice,
+            componentsTotal: evalLocal.componentsTotal,
+            configurationTotal: evalLocal.totalPrice,
+            priceDeltaFromCurrent: evalLocal.totalPrice - effectivePricing.totalPrice,
+            budgetStatus: "within_budget",
+            budgetDifference: Math.max(0, aiBudgetVnd - evalLocal.totalPrice),
+            compatible: evalLocal.isValid,
+            inStock: evalLocal.isInStock,
+            reasons: [preset.reason],
+            tradeoffs: [],
+            bomItems: evalLocal.bomItems.map((b) => ({
+              groupKey: b.groupKey,
+              groupLabel: b.groupLabel,
+              componentCode: b.componentCode,
+              componentName: b.componentName,
+              priceDelta: b.priceDelta,
+              stockQty: b.stockQty,
+              soundProfile: b.soundProfile ?? null,
+            })),
+          };
+          setAiBuildResponse({
+            source: "studio-offline-preview",
+            status: "ok",
+            productSlug: catalog.productSlug,
+            productName: catalog.productName,
+            compatible: evalLocal.isValid,
+            summaryReason: preset.reason,
+            recommendedBuild: fallbackBuild,
+            builds: [fallbackBuild],
+          });
+          setSelectedAiBuildIdx(0);
+          setAiMessage(preset.reason);
+        }
       }
     } finally {
-      setIsAiLoading(false);
+      if (!controller.signal.aborted) setIsAiLoading(false);
     }
-  }, [aiTonePref, catalog, isKeyboard]);
+  }, [aiBudgetVnd, aiMode, aiTonePref, catalog, effectivePricing.totalPrice, isKeyboard, lockedCodes, selectedCodes]);
+
+  const handleApplyAiBuild = useCallback(
+    (build: AiOptimizedBuildDto) => {
+      if (!catalog || !build.compatible) return;
+      setPreviousCodesBeforeAi([...selectedCodes]);
+      const merged = mergeCodesWithDefaults(catalog, build.componentCodes);
+      setSelectedCodes(merged);
+      setSavedShareCode(null);
+      setSavedConfigId(null);
+      dirtyAfterSaveRef.current = true;
+      setStatusNotice({
+        type: "success",
+        text: `Đã áp dụng phương án "${build.label}" (${formatVnd(build.configurationTotal)}). Bạn có thể bấm Hoàn tác bất cứ lúc nào.`,
+      });
+      sendAiSignalNonBlocking({
+        productSlug: catalog.productSlug,
+        modelVersion: aiBuildResponse?.modelVersion ?? undefined,
+        catalogVersion: aiBuildResponse?.catalogVersion ?? undefined,
+        feedbackType: "studio_build_apply",
+        signalType: "studio_build_apply",
+      });
+    },
+    [aiBuildResponse?.catalogVersion, aiBuildResponse?.modelVersion, catalog, selectedCodes],
+  );
+
+  const handleUndoAiBuild = useCallback(() => {
+    if (!previousCodesBeforeAi) return;
+    setSelectedCodes(previousCodesBeforeAi);
+    setPreviousCodesBeforeAi(null);
+    setSavedShareCode(null);
+    setSavedConfigId(null);
+    dirtyAfterSaveRef.current = true;
+    setStatusNotice({
+      type: "info",
+      text: "Đã hoàn tác về cấu hình trước khi áp dụng gợi ý AI.",
+    });
+  }, [previousCodesBeforeAi]);
 
   const saveConfigurationToServer = useCallback(async (): Promise<SavedConfigurationDto | null> => {
     if (!catalog) return null;
@@ -902,6 +1082,22 @@ export function Studio3DClient({ slug }: { slug: string }) {
   const canPurchase =
     effectivePricing.isValid && effectivePricing.isInStock && !isAddingCart;
 
+  const activeAiBuild =
+    aiBuildResponse && aiBuildResponse.builds.length > 0
+      ? (aiBuildResponse.builds[selectedAiBuildIdx] ?? aiBuildResponse.builds[0])
+      : null;
+  const activeAiChangedCodes = activeAiBuild
+    ? activeAiBuild.componentCodes.filter(
+        (c) => !selectedCodes.some((s) => s.toLowerCase() === c.toLowerCase()),
+      )
+    : [];
+  const activeAiDeltaFromCurrent = activeAiBuild
+    ? activeAiBuild.configurationTotal - effectivePricing.totalPrice
+    : 0;
+  const activeAiRemainingBudget = activeAiBuild
+    ? aiBudgetVnd - activeAiBuild.configurationTotal
+    : 0;
+
   return (
     <div className="min-h-screen bg-[#0D0D0F] pb-32 text-[#F5F5F7] lg:pb-12">
       <div className="atelier-container py-4 sm:py-6">
@@ -1063,47 +1259,334 @@ export function Studio3DClient({ slug }: { slug: string }) {
               )}
 
               <div
+                data-testid="studio-ai-optimizer"
                 className={`rounded-2xl border border-white/10 bg-[#19191C] p-4 ${
                   isKeyboard ? "" : "sm:col-span-2"
                 }`}
               >
-                <div className="mb-2.5 flex items-center justify-between gap-2">
+                <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F5F5F7]">
                     <Cpu className="h-3.5 w-3.5 text-[#F05A3E]" />
-                    <span>Tư vấn cấu hình</span>
+                    <span>Tối ưu cấu hình bằng AI</span>
                   </span>
-                  {isKeyboard && (
+                  {previousCodesBeforeAi && (
+                    <button
+                      type="button"
+                      data-testid="studio-ai-undo-btn"
+                      onClick={handleUndoAiBuild}
+                      className="inline-flex min-h-[28px] items-center gap-1 rounded-lg border border-amber-400/35 bg-amber-500/12 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200 hover:bg-amber-500/20"
+                    >
+                      <RotateCcw className="h-3 w-3" />
+                      <span>Hoàn tác</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Device-aware controls */}
+                <div className="mb-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="studio-ai-mode"
+                      className="mb-1 block text-[11px] text-[#B1B1B8]"
+                    >
+                      Mục tiêu tối ưu
+                    </label>
                     <select
+                      id="studio-ai-mode"
+                      data-testid="studio-ai-mode-select"
+                      value={aiMode}
+                      onChange={(e) => setAiMode(e.target.value)}
+                      className="min-h-[34px] w-full rounded-lg border border-white/15 bg-[#0D0D0F] px-2.5 py-1 text-xs text-[#F5F5F7]"
+                    >
+                      <option value="balanced">Cân bằng hiệu năng & giá</option>
+                      <option value="budget">Tối ưu tiết kiệm</option>
+                      <option value="performance">
+                        {catalog.model3DType === "HEADPHONE_ARC"
+                          ? "Ưu tiên âm thanh Studio"
+                          : "Ưu tiên hiệu năng cao"}
+                      </option>
+                      {isKeyboard && <option value="sound">Tối ưu theo chất âm chọn</option>}
+                      <option value="aesthetic">Hoàn thiện cao cấp</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="studio-ai-budget"
+                      className="mb-1 block text-[11px] text-[#B1B1B8]"
+                    >
+                      Ngân sách tối đa (VNĐ)
+                    </label>
+                    <input
+                      id="studio-ai-budget"
+                      data-testid="studio-ai-budget-input"
+                      type="number"
+                      min={100000}
+                      max={30000000}
+                      step={100000}
+                      value={aiBudgetVnd}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (Number.isFinite(val)) setAiBudgetVnd(val);
+                      }}
+                      className="tabular-price min-h-[34px] w-full rounded-lg border border-white/15 bg-[#0D0D0F] px-2.5 py-1 text-xs text-[#F5F5F7]"
+                    />
+                  </div>
+                </div>
+
+                {isKeyboard && (
+                  <div className="mb-2.5">
+                    <label
+                      htmlFor="studio-ai-tone"
+                      className="mb-1 block text-[11px] text-[#B1B1B8]"
+                    >
+                      Chất âm mong muốn
+                    </label>
+                    <select
+                      id="studio-ai-tone"
                       aria-label="Chọn gu âm thanh mong muốn"
+                      data-testid="studio-ai-tone-select"
                       value={aiTonePref}
                       onChange={(e) =>
                         setAiTonePref(
                           e.target.value as "thock" | "clack" | "creamy" | "silent",
                         )
                       }
-                      className="min-h-[32px] rounded-lg border border-white/15 bg-[#0D0D0F] px-2.5 py-1 text-xs text-[#F5F5F7]"
+                      className="min-h-[34px] w-full rounded-lg border border-white/15 bg-[#0D0D0F] px-2.5 py-1 text-xs text-[#F5F5F7]"
                     >
-                      <option value="thock">Chất âm: Trầm ấm (Thock)</option>
-                      <option value="clack">Chất âm: Đanh rõ (Clack)</option>
-                      <option value="creamy">Chất âm: Mượt êm (Creamy)</option>
-                      <option value="silent">Chất âm: Yên tĩnh (Silent)</option>
+                      <option value="thock">Trầm ấm (Thock)</option>
+                      <option value="clack">Đanh rõ (Clack)</option>
+                      <option value="creamy">Mượt êm (Creamy)</option>
+                      <option value="silent">Yên tĩnh (Silent)</option>
                     </select>
-                  )}
-                </div>
+                  </div>
+                )}
+
+                {lockedCodes.length > 0 && (
+                  <div className="mb-2.5 flex flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-[#0D0D0F] px-2.5 py-2">
+                    <span className="inline-flex items-center gap-1 text-[11px] text-[#B1B1B8]">
+                      <Lock className="h-3 w-3 text-[#F05A3E]" />
+                      Đang giữ nguyên:
+                    </span>
+                    {lockedCodes.map((code) => {
+                      const info = optionNameByCode[code.toLowerCase()];
+                      return (
+                        <button
+                          key={code}
+                          type="button"
+                          onClick={() => toggleLockCode(code)}
+                          title="Bấm để bỏ khóa"
+                          className="inline-flex items-center gap-1 rounded-md border border-[#E3482B]/40 bg-[#E3482B]/15 px-2 py-0.5 text-[11px] font-medium text-[#F5F5F7]"
+                        >
+                          <span>{info?.name ?? code}</span>
+                          <X className="h-3 w-3 text-[#F05A3E]" />
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
 
                 <button
                   type="button"
                   data-testid="ai-suggest-build-btn"
                   disabled={isAiLoading}
                   onClick={() => void handleAiSuggestBuild()}
-                  className="min-h-[40px] w-full rounded-xl border border-white/20 bg-[#0D0D0F] px-4 py-2 text-xs font-semibold text-[#F5F5F7] transition-colors hover:border-[#E3482B] disabled:opacity-50"
+                  className="inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border border-[#E3482B]/60 bg-[#0D0D0F] px-4 py-2 text-xs font-semibold text-[#F5F5F7] transition-colors hover:bg-[#C7381E] hover:text-white disabled:opacity-50"
                 >
-                  {isAiLoading ? "Đang gợi ý cấu hình…" : "Gợi ý phối linh kiện tự động"}
+                  {isAiLoading ? (
+                    <>
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Đang phân tích tổ hợp linh kiện…</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-3.5 w-3.5 text-[#F05A3E]" />
+                      <span>Xem trước gợi ý AI (không tự ghi đè)</span>
+                    </>
+                  )}
                 </button>
               </div>
             </div>
 
-            {aiMessage && (
+            {/* AI Build Preview Panel — Preview BEFORE Apply + Diff + Undo */}
+            {aiBuildResponse && (
+              <div
+                data-testid="studio-ai-preview"
+                className="rounded-2xl border border-[#E3482B]/40 bg-[#19191C] p-4 text-xs"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="inline-flex items-center gap-1.5 font-semibold text-[#F5F5F7]">
+                      <Sparkles className="h-3.5 w-3.5 text-[#F05A3E]" />
+                      <span>Xem trước phương án phối linh kiện AI</span>
+                    </p>
+                    <p
+                      data-testid="ai-build-reason"
+                      className="mt-1 leading-relaxed text-[#B1B1B8]"
+                    >
+                      {aiBuildResponse.summaryReason || aiMessage}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Đóng xem trước AI"
+                    onClick={() => setAiBuildResponse(null)}
+                    className="rounded-lg border border-white/15 p-1.5 text-[#B1B1B8] hover:text-white"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {!activeAiBuild ? (
+                  <div className="mt-3 rounded-xl border border-amber-400/35 bg-amber-500/12 p-3 text-amber-200">
+                    <p className="font-semibold">
+                      Chưa tìm thấy tổ hợp tương thích trong ngân sách {formatVnd(aiBudgetVnd)}.
+                    </p>
+                    {aiBuildResponse.minRequiredBudget && (
+                      <button
+                        type="button"
+                        onClick={() => setAiBudgetVnd(aiBuildResponse.minRequiredBudget!)}
+                        className="mt-2 rounded-lg border border-amber-300/40 bg-black/25 px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-black/40"
+                      >
+                        Đặt ngân sách tối thiểu {formatVnd(aiBuildResponse.minRequiredBudget)}
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="mt-3 space-y-3">
+                    {/* Build tier tabs */}
+                    {aiBuildResponse.builds.length > 1 && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {aiBuildResponse.builds.map((b, idx) => (
+                          <button
+                            key={`${b.tier}-${idx}`}
+                            type="button"
+                            onClick={() => setSelectedAiBuildIdx(idx)}
+                            className={`min-h-[32px] rounded-lg border px-3 py-1 text-[11px] font-semibold transition-colors ${
+                              selectedAiBuildIdx === idx
+                                ? "border-[#E3482B] bg-[#C7381E] text-white"
+                                : "border-white/12 bg-[#0D0D0F] text-[#B1B1B8] hover:text-white"
+                            }`}
+                          >
+                            {b.label} · {formatVnd(b.configurationTotal)}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Price & Budget metrics */}
+                    <div className="grid grid-cols-1 gap-2 rounded-xl border border-white/10 bg-[#0D0D0F] p-3 sm:grid-cols-3">
+                      <div>
+                        <p className="text-[11px] text-[#B1B1B8]">Tổng sau áp dụng</p>
+                        <p className="tabular-price mt-0.5 text-sm font-bold text-[#F5F5F7]">
+                          {formatVnd(activeAiBuild.configurationTotal)}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-[#B1B1B8]">Chênh so với hiện tại</p>
+                        <p
+                          className={`tabular-price mt-0.5 text-sm font-bold ${
+                            activeAiDeltaFromCurrent <= 0 ? "text-emerald-300" : "text-amber-200"
+                          }`}
+                        >
+                          {activeAiDeltaFromCurrent === 0
+                            ? "Không đổi"
+                            : `${activeAiDeltaFromCurrent > 0 ? "+" : "-"}${formatVnd(Math.abs(activeAiDeltaFromCurrent))}`}
+                        </p>
+                      </div>
+                      <div>
+                        <p className="text-[11px] text-[#B1B1B8]">So với ngân sách</p>
+                        <p
+                          className={`tabular-price mt-0.5 text-sm font-bold ${
+                            activeAiRemainingBudget >= 0 ? "text-emerald-300" : "text-[#F05A3E]"
+                          }`}
+                        >
+                          {activeAiRemainingBudget >= 0
+                            ? `Còn dư ${formatVnd(activeAiRemainingBudget)}`
+                            : `Vượt ${formatVnd(Math.abs(activeAiRemainingBudget))}`}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Highlight changed components */}
+                    <div className="rounded-xl border border-white/10 bg-[#0D0D0F] p-3">
+                      <p className="mb-1.5 text-[11px] font-semibold text-[#F5F5F7]">
+                        {activeAiChangedCodes.length > 0
+                          ? `Linh kiện sẽ thay đổi (${activeAiChangedCodes.length})`
+                          : "Cấu hình hiện tại đã khớp phương án này"}
+                      </p>
+                      {activeAiChangedCodes.length > 0 && (
+                        <ul className="space-y-1">
+                          {activeAiChangedCodes.map((code) => {
+                            const info = optionNameByCode[code.toLowerCase()];
+                            const bomItem = activeAiBuild.bomItems?.find(
+                              (b) => b.componentCode.toLowerCase() === code.toLowerCase(),
+                            );
+                            return (
+                              <li
+                                key={code}
+                                className="flex items-center justify-between gap-2 text-[11px]"
+                              >
+                                <span className="text-[#F5F5F7]">
+                                  • {bomItem?.componentName || info?.name || code}
+                                </span>
+                                <span className="tabular-price shrink-0 text-[#F05A3E]">
+                                  {(bomItem?.priceDelta ?? info?.priceDelta ?? 0) === 0
+                                    ? "Tiêu chuẩn"
+                                    : `+${formatVnd(bomItem?.priceDelta ?? info?.priceDelta ?? 0)}`}
+                                </span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+
+                    {activeAiBuild.reasons?.length > 0 && (
+                      <ul className="space-y-1 text-[11px] text-[#D8D8DF]">
+                        {activeAiBuild.reasons.slice(0, 3).map((r, i) => (
+                          <li key={i}>✓ {r}</li>
+                        ))}
+                      </ul>
+                    )}
+
+                    {activeAiBuild.tradeoffs?.length > 0 && (
+                      <div className="rounded-xl border border-amber-400/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-200">
+                        {activeAiBuild.tradeoffs.map((t, i) => (
+                          <p key={i}>• Lưu ý: {t}</p>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        data-testid="studio-ai-apply-btn"
+                        disabled={!activeAiBuild.compatible}
+                        onClick={() => handleApplyAiBuild(activeAiBuild)}
+                        className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-2 rounded-xl bg-[#C7381E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#AE2E17] disabled:opacity-45"
+                      >
+                        <Check className="h-4 w-4" />
+                        <span>Áp dụng cấu hình này</span>
+                      </button>
+                      {previousCodesBeforeAi && (
+                        <button
+                          type="button"
+                          data-testid="studio-ai-undo-preview-btn"
+                          onClick={handleUndoAiBuild}
+                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/20 bg-[#0D0D0F] px-3.5 py-2 text-xs font-semibold text-[#F5F5F7] hover:border-amber-400"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          <span>Hoàn tác</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {aiMessage && !aiBuildResponse && (
               <div
                 data-testid="ai-build-reason"
                 className="rounded-xl border border-white/15 bg-[#19191C] px-4 py-3 text-xs leading-relaxed text-[#F5F5F7]"
@@ -1286,53 +1769,91 @@ export function Studio3DClient({ slug }: { slug: string }) {
                                     const isSelected = selectedCodes.some(
                                       (c) => c.toLowerCase() === opt.code.toLowerCase(),
                                     );
+                                    const isLocked = lockedCodes.some(
+                                      (c) => c.toLowerCase() === opt.code.toLowerCase(),
+                                    );
                                     const outOfStock = opt.stockQty <= 0;
 
                                     return (
-                                      <button
+                                      <div
                                         key={opt.id}
-                                        type="button"
-                                        data-testid={`option-${opt.code}`}
-                                        disabled={outOfStock}
-                                        aria-pressed={isSelected}
-                                        onClick={() => handleSelectOption(group, opt)}
-                                        className={`flex min-h-[52px] items-center gap-3 rounded-xl border p-3 text-left transition-colors ${
+                                        className={`flex min-h-[52px] items-center gap-2 rounded-xl border transition-colors ${
                                           isSelected
                                             ? "border-[#E3482B] bg-[#E3482B]/14"
                                             : "border-white/10 bg-[#0D0D0F]/75 hover:border-white/25"
-                                        } ${outOfStock ? "cursor-not-allowed opacity-45" : ""}`}
+                                        } ${outOfStock ? "opacity-45" : ""}`}
                                       >
-                                        <span
-                                          className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-white/25"
-                                          style={{ backgroundColor: opt.swatchHex || "#232429" }}
+                                        <button
+                                          type="button"
+                                          data-testid={`option-${opt.code}`}
+                                          disabled={outOfStock}
+                                          aria-pressed={isSelected}
+                                          onClick={() => handleSelectOption(group, opt)}
+                                          className={`flex flex-1 items-center gap-3 p-3 text-left ${
+                                            outOfStock ? "cursor-not-allowed" : ""
+                                          }`}
                                         >
-                                          {isSelected && (
-                                            <Check className="h-3.5 w-3.5 text-white drop-shadow" />
-                                          )}
-                                        </span>
+                                          <span
+                                            className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-white/25"
+                                            style={{ backgroundColor: opt.swatchHex || "#232429" }}
+                                          >
+                                            {isSelected && (
+                                              <Check className="h-3.5 w-3.5 text-white drop-shadow" />
+                                            )}
+                                          </span>
 
-                                        <div className="min-w-0 flex-1">
-                                          <p className="text-xs font-semibold leading-snug text-[#F5F5F7]">
-                                            {opt.name}
-                                          </p>
-                                          <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px]">
-                                            <span
-                                              className={`tabular-price font-semibold ${
-                                                opt.priceDelta === 0
-                                                  ? "text-[#B1B1B8]"
-                                                  : "text-[#F05A3E]"
-                                              }`}
-                                            >
-                                              {opt.priceDelta === 0
-                                                ? "Tiêu chuẩn"
-                                                : `+${formatVnd(opt.priceDelta)}`}
-                                            </span>
-                                            <span className="font-mono-tech text-[#B1B1B8]">
-                                              {outOfStock ? "Hết hàng" : `Còn ${opt.stockQty}`}
-                                            </span>
+                                          <div className="min-w-0 flex-1">
+                                            <p className="text-xs font-semibold leading-snug text-[#F5F5F7]">
+                                              {opt.name}
+                                            </p>
+                                            <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px]">
+                                              <span
+                                                className={`tabular-price font-semibold ${
+                                                  opt.priceDelta === 0
+                                                    ? "text-[#B1B1B8]"
+                                                    : "text-[#F05A3E]"
+                                                }`}
+                                              >
+                                                {opt.priceDelta === 0
+                                                  ? "Tiêu chuẩn"
+                                                  : `+${formatVnd(opt.priceDelta)}`}
+                                              </span>
+                                              <span className="font-mono-tech text-[#B1B1B8]">
+                                                {outOfStock ? "Hết hàng" : `Còn ${opt.stockQty}`}
+                                              </span>
+                                            </div>
                                           </div>
-                                        </div>
-                                      </button>
+                                        </button>
+                                        {isSelected && !outOfStock && (
+                                          <button
+                                            type="button"
+                                            data-testid={`lock-component-${opt.code}`}
+                                            aria-label={
+                                              isLocked
+                                                ? `Bỏ khóa ${opt.name}`
+                                                : `Khóa ${opt.name} khi AI tối ưu`
+                                            }
+                                            aria-pressed={isLocked}
+                                            title={
+                                              isLocked
+                                                ? "Đang khóa khi AI gợi ý — bấm để mở"
+                                                : "Giữ linh kiện này khi AI gợi ý"
+                                            }
+                                            onClick={() => toggleLockCode(opt.code)}
+                                            className={`mr-2 inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+                                              isLocked
+                                                ? "border-[#E3482B] bg-[#C7381E] text-white"
+                                                : "border-white/15 bg-[#0D0D0F] text-[#B1B1B8] hover:text-white"
+                                            }`}
+                                          >
+                                            {isLocked ? (
+                                              <Lock className="h-3.5 w-3.5" />
+                                            ) : (
+                                              <Unlock className="h-3.5 w-3.5" />
+                                            )}
+                                          </button>
+                                        )}
+                                      </div>
                                     );
                                   })}
                                 </div>

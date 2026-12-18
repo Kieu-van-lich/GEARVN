@@ -1,226 +1,107 @@
+"""
+Unified GEARVN Hybrid ML Recommender Facade.
+Maintains full backward compatibility with `GearTfidfRecommender` imports while delegating
+to AtomicCatalogStore, Dual TF-IDF Vectorizer, Hybrid Ranker, 3D Build Optimizer,
+Setup Bundle Optimizer, Similar/Complementary Engine, and Multi-turn Vietnamese Chat.
+"""
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Sequence
+import threading
+import time
+from collections import deque
+from typing import Any, Sequence
 
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
-
-
-@dataclass(frozen=True)
-class CatalogItemDoc:
-    slug: str
-    name: str
-    category_slug: str
-    category_name: str
-    base_price: int
-    is_customizable_3d: bool
-    has_seeded_customizer: bool
-    corpus_text: str
-    highlight: str
-
-
-CATALOG_DOCS: tuple[CatalogItemDoc, ...] = (
-    CatalogItemDoc(
-        slug="gearvn-k75-pro",
-        name="GEARVN K-75 CNC Custom",
-        category_slug="ban-phim-co",
-        category_name="Bàn phím cơ",
-        base_price=1_072_500,
-        is_customizable_3d=True,
-        has_seeded_customizer=True,
-        corpus_text=(
-            "ban phim co gearvn k75 cnc custom nhom 6063 gasket mount hot-swap 5-pin "
-            "tri-mode wireless 75 percent thock clack creamy silent oil king holy panda "
-            "work code office programming typing moba rpg studio custom 3d"
-        ),
-        highlight="nhôm CNC 6063 + Gasket Mount hỗ trợ custom 3D & tùy biến chất âm switch",
-    ),
-    CatalogItemDoc(
-        slug="gearvn-k65-he",
-        name="GEARVN K-65 Hall Effect",
-        category_slug="ban-phim-co",
-        category_name="Bàn phím cơ",
-        base_price=872_500,
-        is_customizable_3d=True,
-        has_seeded_customizer=True,
-        corpus_text=(
-            "ban phim co hall effect gearvn k65 he rapid trigger socd 0.1mm true 8000hz 8k "
-            "fps valorant cs2 apex shooter esports top mount clack phan hoi tuc thi"
-        ),
-        highlight="switch từ tính Hall Effect Rapid Trigger 0.1mm + 8000Hz cho FPS",
-    ),
-    CatalogItemDoc(
-        slug="gearvn-m1-pro",
-        name="GEARVN M1 Pro 8K",
-        category_slug="chuot-gaming",
-        category_name="Chuột Gaming",
-        base_price=672_500,
-        is_customizable_3d=True,
-        has_seeded_customizer=True,
-        corpus_text=(
-            "chuot gaming gearvn m1 pro 8k 49g sieu nhe doi xung symmetric claw fingertip "
-            "paw3950 30000 dpi 8000hz optical switch fps valorant cs2 apex shooter esports custom 3d"
-        ),
-        highlight="trọng lượng 49g dáng đối xứng Claw/Fingertip + sensor PAW3950 8000Hz",
-    ),
-    CatalogItemDoc(
-        slug="gearvn-m2-ergo",
-        name="GEARVN M2 Ergo Pro",
-        category_slug="chuot-gaming",
-        category_name="Chuột Gaming",
-        base_price=597_500,
-        is_customizable_3d=False,
-        has_seeded_customizer=False,
-        corpus_text=(
-            "chuot gaming gearvn m2 ergo pro 56g cong thai hoc ergonomic palm grip paw3950 "
-            "4000hz pin 90h moba rpg work office long session thoai mai"
-        ),
-        highlight="dáng công thái học chuẩn Palm Grip + pin 90 giờ êm tay dài lâu",
-    ),
-    CatalogItemDoc(
-        slug="gearvn-arc-01",
-        name="GEARVN ARC-01 Titanium",
-        category_slug="tai-nghe",
-        category_name="Tai nghe Audio",
-        base_price=2_190_000,
-        is_customizable_3d=True,
-        has_seeded_customizer=True,
-        corpus_text=(
-            "tai nghe flagship gearvn arc 01 titanium grade 5 open back beryllium 50mm "
-            "audiophile hifi studio mastering music neutral warm analytical thock soundstage custom 3d"
-        ),
-        highlight="khung Titanium Grade-5 + driver Beryllium 50mm Open-back chuẩn kiểm âm",
-    ),
-    CatalogItemDoc(
-        slug="gearvn-arc-studio",
-        name="GEARVN Studio Planar Closed",
-        category_slug="tai-nghe",
-        category_name="Tai nghe Audio",
-        base_price=649_000,
-        is_customizable_3d=False,
-        has_seeded_customizer=False,
-        corpus_text=(
-            "tai nghe gearvn studio planar closed back 45mm cach am -26db fps valorant cs2 "
-            "footstep stream net music audio bass chi tiet"
-        ),
-        highlight="Planar Magnetic 45mm Closed-back cách âm -26dB tách bạch tiếng bước chân",
-    ),
-    CatalogItemDoc(
-        slug="gearvn-pad-obsidian",
-        name="Lót chuột GEARVN Obsidian Control XL",
-        category_slug="lot-chuot",
-        category_name="Lót chuột",
-        base_price=69_000,
-        is_customizable_3d=False,
-        has_seeded_customizer=False,
-        corpus_text=(
-            "lot chuot mousepad gearvn obsidian control xl 490x420 poron xsoft 4mm stopping power "
-            "fps valorant cs2 tactical shooter kiem soat tam"
-        ),
-        highlight="đế Poron XSoft 4mm + bề mặt Control giữ điểm dừng vẩy tâm ổn định",
-    ),
-    CatalogItemDoc(
-        slug="gearvn-pad-speed",
-        name="Lót chuột Kính GEARVN Glass Speed",
-        category_slug="lot-chuot",
-        category_name="Lót chuột",
-        base_price=1_890_000,
-        is_customizable_3d=False,
-        has_seeded_customizer=False,
-        corpus_text=(
-            "lot chuot kinh aluminosilicate gearvn glass speed 450x400 tracking nhanh muot "
-            "apex overwatch fps esports ben bi"
-        ),
-        highlight="mặt kính Aluminosilicate khắc vi hạt cho độ lướt tracking siêu mượt",
-    ),
-    CatalogItemDoc(
-        slug="gearvn-stand-cnc",
-        name="Giá đỡ Laptop GEARVN Monolith CNC",
-        category_slug="gia-do-laptop",
-        category_name="Giá đỡ Laptop",
-        base_price=129_000,
-        is_customizable_3d=False,
-        has_seeded_customizer=False,
-        corpus_text=(
-            "gia do laptop gearvn monolith cnc nhom nguyen khoi 8kg tan nhiet work code "
-            "office programming setup toi gian cong thai hoc"
-        ),
-        highlight="nhôm CNC nguyên khối chịu tải 8kg giúp nâng tầm màn hình & tản nhiệt",
-    ),
-    CatalogItemDoc(
-        slug="gearvn-stand-fold",
-        name="Giá đỡ Laptop GEARVN Slim Fold",
-        category_slug="gia-do-laptop",
-        category_name="Giá đỡ Laptop",
-        base_price=59_000,
-        is_customizable_3d=False,
-        has_seeded_customizer=False,
-        corpus_text=(
-            "gia do laptop gap gon gearvn slim fold 4mm di dong travel work office code "
-            "nho gon tiet kiem"
-        ),
-        highlight="thiết kế gập phẳng dày 4mm cơ động cho dân văn phòng & lập trình viên",
-    ),
-)
-
-VALID_SOUND_PROFILES = {"thock", "clack", "creamy", "silent"}
-
-
-def _sanitize_compatible_codes(product_slug: str, codes: list[str]) -> list[str]:
-    """Guarantees seeded compatibility rules (e.g. never return case-pc + plate-brass together)."""
-    lowered = {c.lower() for c in codes}
-    if product_slug == "gearvn-k75-pro" and "case-pc" in lowered and "plate-brass" in lowered:
-        return [c if c.lower() != "plate-brass" else "plate-pc" for c in codes]
-    return codes
+from app.catalog.models import CatalogItemRecord
+from app.catalog.store import AtomicCatalogStore
+from app.core.config import MODEL_VERSION
+from app.features.vectorizer import VectorIndexPayload, build_vector_index
+from app.nlp.chat_engine import run_multi_turn_chat
+from app.optimization.build_optimizer import optimize_3d_builds
+from app.optimization.bundle_optimizer import recommend_setup_bundle
+from app.ranking.hybrid import recommend_gear_hybrid
+from app.ranking.related import recommend_complementary_products, recommend_similar_products
 
 
 class GearTfidfRecommender:
-    def __init__(self, docs: Sequence[CatalogItemDoc] = CATALOG_DOCS) -> None:
-        self.docs = list(docs)
-        self.vectorizer = TfidfVectorizer(ngram_range=(1, 2), lowercase=True)
-        self.doc_matrix = self.vectorizer.fit_transform([d.corpus_text for d in self.docs])
+    """Thread-safe Hybrid Recommendation Engine with dynamic atomic catalog sync."""
+
+    def __init__(self, initial_items: Sequence[CatalogItemRecord] | None = None) -> None:
+        self._store = AtomicCatalogStore(
+            index_builder=build_vector_index,
+            initial_items=initial_items,
+        )
+        self._metrics_lock = threading.Lock()
+        self._latencies_ms: deque[float] = deque(maxlen=500)
+        self._total_requests = 0
+        self._no_match_count = 0
+        self._budget_exceeded_count = 0
+        self._feedback_counts: dict[str, int] = {}
 
     @property
     def item_count(self) -> int:
-        return len(self.docs)
+        return len(self._store.snapshot.items)
 
-    def _build_query_text(
-        self,
-        game_genres: Sequence[str],
-        grip_style: str | None,
-        sound_preference: str | None,
-        category_slug: str | None,
-    ) -> str:
-        tokens: list[str] = []
-        if category_slug:
-            tokens.append(category_slug.replace("-", " "))
-        for genre in game_genres:
-            g = genre.strip().lower()
-            if not g:
-                continue
-            tokens.append(g)
-            if g in {"fps", "valorant", "cs2", "apex", "shooter", "esports"}:
-                tokens.append("fps valorant cs2 8000hz rapid trigger sieu nhe")
-            elif g in {"moba", "rpg", "work", "code", "office", "programming"}:
-                tokens.append("moba rpg work office code cong thai hoc 75 percent gasket")
-            elif g in {"audio", "music", "mastering", "studio", "hifi"}:
-                tokens.append("audiophile studio mastering open back closed back planar beryllium")
+    @property
+    def catalog_version(self) -> str:
+        return self._store.snapshot.catalog_version
 
-        if grip_style:
-            grip = grip_style.strip().lower()
-            tokens.append(grip)
-            if grip in {"claw", "fingertip"}:
-                tokens.append("doi xung symmetric 49g")
-            elif grip == "palm":
-                tokens.append("cong thai hoc ergonomic palm")
+    @property
+    def embedding_ready(self) -> bool:
+        idx: VectorIndexPayload = self._store.snapshot.index_payload
+        return bool(idx.semantic_ready)
 
-        if sound_preference:
-            sound = sound_preference.strip().lower()
-            tokens.append(sound)
-            tokens.append("ban phim co gasket switch custom")
+    def sync_catalog(self, raw_items: Sequence[dict[str, Any]], catalog_version: str | None = None) -> dict[str, Any]:
+        return self._store.sync_from_records(raw_items, explicit_version=catalog_version)
 
-        return " ".join(tokens) if tokens else "gearvn gaming gear custom 3d flagship"
+    def health_payload(self) -> dict[str, Any]:
+        freshness = self._store.freshness_info()
+        idx: VectorIndexPayload = self._store.snapshot.index_payload
+        return {
+            "status": "ok",
+            "service": "gearvn-ai-service",
+            "phase": "phase-5-ml-ready",
+            "modelVersion": MODEL_VERSION,
+            "catalogVersion": freshness["catalogVersion"],
+            "indexed_items": freshness["indexed_items"],
+            "indexed_categories": freshness["indexed_categories"],
+            "tfidf_ready": True,
+            "lastSuccessfulSync": freshness["lastSuccessfulSync"],
+            "catalogFreshness": freshness["catalogFreshness"],
+            "modelReady": freshness["indexed_items"] > 0,
+            "degradedMode": freshness["degradedMode"],
+            "embeddingReady": bool(idx.semantic_ready),
+        }
+
+    def record_telemetry(self, elapsed_ms: float, result_status: str | None = None) -> None:
+        with self._metrics_lock:
+            self._total_requests += 1
+            self._latencies_ms.append(round(elapsed_ms, 2))
+            if result_status == "no_match":
+                self._no_match_count += 1
+            elif result_status == "budget_exceeded":
+                self._budget_exceeded_count += 1
+
+    def record_feedback(self, feedback_type: str) -> None:
+        key = (feedback_type or "unknown").strip().lower()
+        with self._metrics_lock:
+            self._feedback_counts[key] = self._feedback_counts.get(key, 0) + 1
+
+    def metrics_snapshot(self) -> dict[str, Any]:
+        with self._metrics_lock:
+            lats = sorted(self._latencies_ms)
+            n = len(lats)
+            p50 = lats[n // 2] if n > 0 else None
+            p95 = lats[min(n - 1, int(n * 0.95))] if n > 0 else None
+            return {
+                "modelVersion": MODEL_VERSION,
+                "totalRequests": self._total_requests,
+                "p50LatencyMs": p50,
+                "p95LatencyMs": p95,
+                "noMatchCount": self._no_match_count,
+                "budgetExceededCount": self._budget_exceeded_count,
+                "feedbackCounts": dict(self._feedback_counts),
+                "catalog": self._store.freshness_info(),
+            }
 
     def recommend_gear(
         self,
@@ -229,136 +110,30 @@ class GearTfidfRecommender:
         sound_preference: str | None = None,
         budget_vnd: int = 0,
         category_slug: str | None = None,
+        product_slug: str | None = None,
+        preferred_color: str | None = None,
+        free_text: str | None = None,
+        user_profile: dict[str, Any] | None = None,
         limit: int = 3,
-    ) -> dict:
-        genres = [g for g in (game_genres or []) if g.strip()]
-        query_text = self._build_query_text(genres, grip_style, sound_preference, category_slug)
-        query_vec = self.vectorizer.transform([query_text])
-        sims = cosine_similarity(query_vec, self.doc_matrix).ravel()
-
-        normalized_cat = category_slug.strip().lower() if category_slug else ""
-        expanded_from_category = False
-        candidate_indices = list(range(len(self.docs)))
-
-        if normalized_cat:
-            cat_indices = [
-                i for i, d in enumerate(self.docs) if d.category_slug.lower() == normalized_cat
-            ]
-            if cat_indices:
-                if budget_vnd > 0 and not any(self.docs[i].base_price <= budget_vnd for i in cat_indices):
-                    expanded_from_category = True
-                else:
-                    candidate_indices = cat_indices
-
-        scored: list[tuple[CatalogItemDoc, float, str]] = []
-        for idx in candidate_indices:
-            doc = self.docs[idx]
-            cos = float(sims[idx])
-            score = 0.34 + cos * 0.42
-
-            reasons: list[str] = []
-            if cos >= 0.08:
-                reasons.append(f"tương đồng TF-IDF cao ({cos:.2f}) với nhu cầu")
-
-            if normalized_cat:
-                if doc.category_slug.lower() == normalized_cat:
-                    score += 0.24
-                    reasons.append(f"đúng danh mục {doc.category_name}")
-                else:
-                    score -= 0.16
-
-            if budget_vnd > 0:
-                if doc.base_price <= budget_vnd:
-                    score += 0.15
-                    if doc.base_price >= int(budget_vnd * 0.4):
-                        score += 0.04
-                    reasons.append(f"nằm gọn ngân sách {budget_vnd:,}₫".replace(",", "."))
-                elif doc.base_price <= int(budget_vnd * 1.25):
-                    score -= 0.08
-                else:
-                    score -= 0.24
-
-            if sound_preference and doc.slug == "gearvn-k75-pro":
-                score += 0.18
-                reasons.append(f"tùy biến trực tiếp switch profile '{sound_preference.strip().lower()}'")
-
-            if grip_style:
-                g_low = grip_style.strip().lower()
-                if g_low in {"claw", "fingertip"} and doc.slug == "gearvn-m1-pro":
-                    score += 0.18
-                    reasons.append(f"chuẩn dáng đối xứng cho {grip_style.strip()}")
-                elif g_low == "palm" and doc.slug == "gearvn-m2-ergo":
-                    score += 0.18
-                    reasons.append("chuẩn form công thái học Palm Grip")
-
-            if doc.is_customizable_3d:
-                score += 0.03
-
-            final_score = round(max(0.10, min(0.99, score)), 2)
-            reason_text = f"{doc.name}: {doc.highlight}"
-            if reasons:
-                reason_text += f" ({', '.join(reasons)})."
-            else:
-                reason_text += "."
-            scored.append((doc, final_score, reason_text))
-
-        scored.sort(
-            key=lambda item: (item[1], item[0].is_customizable_3d, -item[0].base_price),
-            reverse=True,
-        )
-        top_items = scored[:limit]
-
-        # Select best seeded 3D build candidate matching the query
-        build_target = next((doc for doc, _, _ in scored if doc.has_seeded_customizer), None)
-        if build_target is None:
-            build_target = next(
-                (doc for doc in self.docs if doc.has_seeded_customizer and doc.category_slug == normalized_cat),
-                self.docs[0],
-            )
-
-        suggested_build = self.build_custom_preset(
-            product_slug=build_target.slug,
-            sound_preference=sound_preference,
-            game_genres=genres,
+    ) -> dict[str, Any]:
+        t0 = time.perf_counter()
+        snap = self._store.snapshot
+        res = recommend_gear_hybrid(
+            snap.index_payload,
+            catalog_version=snap.catalog_version,
+            game_genres=game_genres,
             grip_style=grip_style,
+            sound_preference=sound_preference,
             budget_vnd=budget_vnd,
+            category_slug=category_slug,
+            product_slug=product_slug,
+            preferred_color=preferred_color,
+            free_text=free_text,
+            user_profile=user_profile,
+            limit=limit,
         )
-
-        criteria: list[str] = []
-        if normalized_cat:
-            criteria.append(f"danh mục {normalized_cat}")
-        if genres:
-            criteria.append(f"nhu cầu {', '.join(genres)}")
-        if grip_style:
-            criteria.append(f"kiểu cầm {grip_style.strip()}")
-        if sound_preference:
-            criteria.append(f"chất âm {sound_preference.strip()}")
-        if budget_vnd > 0:
-            criteria.append(f"ngân sách {budget_vnd:,}₫".replace(",", "."))
-
-        if expanded_from_category:
-            summary_prefix = (
-                f"Ngân sách chưa khớp mẫu trong danh mục {normalized_cat}, mô hình TF-IDF mở rộng đề xuất "
-                f"{len(top_items)} sản phẩm theo "
-            )
-        else:
-            summary_prefix = f"Mô hình TF-IDF + Cosine đề xuất {len(top_items)} gear GEARVN tối ưu theo "
-
-        summary_reason = (
-            f"{summary_prefix}{'; '.join(criteria)}."
-            if criteria
-            else f"Mô hình TF-IDF đề xuất {len(top_items)} thiết bị GEARVN nổi bật nhất."
-        )
-
-        return {
-            "source": "gearvn-ai-tfidf-v1",
-            "summaryReason": summary_reason,
-            "recommendedProducts": [
-                {"slug": doc.slug, "matchScore": score, "reason": reason}
-                for doc, score, reason in top_items
-            ],
-            "suggestedCustomBuild": suggested_build,
-        }
+        self.record_telemetry((time.perf_counter() - t0) * 1000.0, res.get("resultStatus"))
+        return res
 
     def build_custom_preset(
         self,
@@ -367,67 +142,99 @@ class GearTfidfRecommender:
         game_genres: Sequence[str] | None = None,
         grip_style: str | None = None,
         budget_vnd: int = 0,
-    ) -> dict:
-        target = product_slug.strip().lower()
-        if target not in {"gearvn-k75-pro", "gearvn-k65-he", "gearvn-arc-01", "gearvn-m1-pro"}:
-            if "arc" in target:
-                target = "gearvn-arc-01"
-            elif "m1" in target or "mouse" in target or "chuot" in target:
-                target = "gearvn-m1-pro"
-            elif "k65" in target:
-                target = "gearvn-k65-he"
-            else:
-                target = "gearvn-k75-pro"
+        preferred_color: str | None = None,
+        selected_component_codes: Sequence[str] | None = None,
+        locked_component_codes: Sequence[str] | None = None,
+        optimization_mode: str = "balanced",
+        preserve_selected_components: bool = False,
+    ) -> dict[str, Any]:
+        t0 = time.perf_counter()
+        snap = self._store.snapshot
+        norm_slug = product_slug.strip().lower()
+        product = snap.by_slug.get(norm_slug)
+        res = optimize_3d_builds(
+            product,
+            requested_slug=norm_slug,
+            sound_preference=sound_preference,
+            game_genres=game_genres,
+            grip_style=grip_style,
+            budget_vnd=budget_vnd,
+            preferred_color=preferred_color,
+            selected_component_codes=selected_component_codes,
+            locked_component_codes=locked_component_codes,
+            optimization_mode=optimization_mode,
+            preserve_selected_components=preserve_selected_components,
+        )
+        self.record_telemetry((time.perf_counter() - t0) * 1000.0, res.get("status"))
+        return res
 
-        sound = (sound_preference or "").strip().lower()
-        genres_low = {g.strip().lower() for g in (game_genres or [])}
+    def recommend_similar(
+        self,
+        product_slug: str,
+        category: str | None = None,
+        limit: int = 4,
+    ) -> list[dict[str, Any]]:
+        snap = self._store.snapshot
+        return recommend_similar_products(
+            snap.index_payload,
+            product_slug=product_slug,
+            category=category,
+            limit=limit,
+        )
 
-        if target == "gearvn-k65-he":
-            if sound == "creamy":
-                codes = ["k65-case-frost", "k65-plate-fr4", "k65-sw-lekker", "k65-kc-chalk", "k65-ac-cobalt"]
-            elif sound == "thock":
-                codes = ["k65-case-stealth", "k65-plate-fr4", "k65-sw-amber", "k65-kc-carbon", "k65-ac-gold"]
-            else:
-                codes = ["k65-case-stealth", "k65-plate-cf", "k65-sw-jade", "k65-kc-carbon", "k65-ac-vermilion"]
-        elif target == "gearvn-k75-pro":
-            if sound == "clack":
-                codes = ["case-titanium", "plate-brass", "sw-panda", "kc-a-dolch", "kc-m-slate", "kc-ac-brass"]
-            elif sound == "creamy":
-                codes = ["case-ewhite", "plate-fr4", "sw-cream", "kc-a-chalk", "kc-m-navy", "kc-ac-vermilion"]
-            elif sound == "silent":
-                codes = ["case-cobalt", "plate-pc", "sw-silent", "kc-a-graphite", "kc-m-slate", "kc-ac-cobalt"]
-            else:
-                codes = ["case-obsidian", "plate-pc", "sw-oilking", "kc-a-chalk", "kc-m-obsidian", "kc-ac-vermilion"]
-            codes = _sanitize_compatible_codes(target, codes)
-        elif target == "gearvn-arc-01":
-            if "audio" in genres_low or "mastering" in genres_low or sound in {"neutral", "analytical"}:
-                codes = ["hp-m-raw", "hp-r-champagne", "hp-e-stone", "hp-c-xlr"]
-            else:
-                codes = ["hp-m-obsidian", "hp-r-vermilion", "hp-e-espresso", "hp-c-std"]
-        else:
-            is_esports = bool(genres_low & {"fps", "valorant", "cs2", "apex", "esports"}) or (
-                (grip_style or "").strip().lower() in {"claw", "fingertip"}
-            )
-            if budget_vnd >= 3_600_000 and is_esports:
-                codes = ["ms-s-titanium", "ms-w-vermilion", "ms-b-accent", "ms-f-glass"]
-            elif is_esports:
-                codes = ["ms-s-carbon", "ms-w-vermilion", "ms-b-accent", "ms-f-8k"]
-            else:
-                codes = ["ms-s-chalk", "ms-w-gold", "ms-b-dark", "ms-f-ptfe"]
+    def recommend_complementary(
+        self,
+        product_slug: str,
+        limit: int = 4,
+    ) -> list[dict[str, Any]]:
+        snap = self._store.snapshot
+        return recommend_complementary_products(
+            snap.index_payload,
+            product_slug=product_slug,
+            limit=limit,
+        )
 
-        return {"productSlug": target, "componentCodes": codes}
+    def recommend_bundle(
+        self,
+        required_categories: Sequence[str] | None = None,
+        total_budget_vnd: int = 0,
+        game_genres: Sequence[str] | None = None,
+        grip_style: str | None = None,
+        sound_preference: str | None = None,
+        locked_slugs: Sequence[str] | None = None,
+        query_text: str = "",
+    ) -> dict[str, Any]:
+        t0 = time.perf_counter()
+        snap = self._store.snapshot
+        res = recommend_setup_bundle(
+            snap.index_payload,
+            required_categories=required_categories,
+            total_budget_vnd=total_budget_vnd,
+            game_genres=game_genres,
+            grip_style=grip_style,
+            sound_preference=sound_preference,
+            locked_slugs=locked_slugs,
+            query_text=query_text,
+        )
+        self.record_telemetry((time.perf_counter() - t0) * 1000.0, res.get("status"))
+        return res
 
-    def recommend_similar(self, product_slug: str, category: str | None = None, limit: int = 4) -> list[str]:
-        idx = next((i for i, d in enumerate(self.docs) if d.slug == product_slug), None)
-        if idx is None:
-            res = self.recommend_gear(category_slug=category, limit=limit)
-            return [p["slug"] for p in res["recommendedProducts"]]
-
-        sims = cosine_similarity(self.doc_matrix[idx], self.doc_matrix).ravel()
-        ranked = [
-            self.docs[i].slug
-            for i in sims.argsort()[::-1]
-            if self.docs[i].slug != product_slug
-            and (not category or self.docs[i].category_slug == category)
-        ]
-        return ranked[:limit]
+    def chat(
+        self,
+        message: str,
+        history: Sequence[dict[str, str]] | None = None,
+        budget_vnd: int | None = None,
+        user_profile: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        t0 = time.perf_counter()
+        snap = self._store.snapshot
+        res = run_multi_turn_chat(
+            snap.index_payload,
+            catalog_version=snap.catalog_version,
+            message=message,
+            history=history,
+            budget_vnd=budget_vnd,
+            user_profile=user_profile,
+        )
+        self.record_telemetry((time.perf_counter() - t0) * 1000.0, res.get("resultStatus"))
+        return res

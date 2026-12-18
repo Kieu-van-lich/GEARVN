@@ -477,23 +477,89 @@ export interface CancelBookingRequest {
   reason?: string | null;
 }
 
+export interface AiPriceBandDto {
+  min: number;
+  max: number;
+}
+
+export interface AiUserProfileDto {
+  preferredCategories?: string[];
+  viewedSlugs?: string[];
+  preferredPriceBand?: AiPriceBandDto;
+}
+
 export interface GearRecommendRequest {
   gameGenres: string[];
   gripStyle?: string | null;
   soundPreference?: string | null;
   budgetVnd: number;
   categorySlug?: string | null;
+  productSlug?: string | null;
+  preferredColor?: string | null;
+  freeText?: string | null;
+  userProfile?: AiUserProfileDto;
+  limit?: number;
 }
 
 export interface RecommendedProductDto {
   slug: string;
   matchScore: number;
   reason: string;
+  productName?: string | null;
+  categoryName?: string | null;
+  categorySlug?: string | null;
+  imageUrl?: string | null;
+  actualPrice?: number | null;
+  variantCode?: string | null;
+  stockStatus?: string | null;
+  matchLevel?: string | null;
+  matchReasons?: string[];
+  tradeoffs?: string[];
+  highlights?: string[];
+  budgetStatus?: string | null;
+  budgetDifference?: number | null;
+  isCustomizable3D?: boolean;
+  isShowroomAvailable?: boolean;
 }
 
 export interface SuggestedCustomBuildDto {
   productSlug: string;
   componentCodes: string[];
+  configurationTotal?: number | null;
+  budgetStatus?: string | null;
+  budgetDifference?: number | null;
+  compatible?: boolean;
+  reasons?: string[];
+  tradeoffs?: string[];
+}
+
+export interface AiBuildBomItemDto {
+  groupKey: string;
+  groupLabel: string;
+  componentCode: string;
+  componentName: string;
+  priceDelta: number;
+  stockQty: number;
+  soundProfile?: string | null;
+}
+
+export interface AiOptimizedBuildDto {
+  tier: "budget" | "recommended" | "upgrade" | string;
+  label: string;
+  productSlug: string;
+  componentCodes: string[];
+  changedComponentCodes: string[];
+  basePrice: number;
+  componentsTotal: number;
+  configurationTotal: number;
+  priceDeltaFromCurrent?: number | null;
+  budgetStatus: string;
+  budgetDifference: number;
+  compatible: boolean;
+  inStock: boolean;
+  reasons: string[];
+  tradeoffs: string[];
+  bomItems: AiBuildBomItemDto[];
 }
 
 export interface GearRecommendResponse {
@@ -501,6 +567,211 @@ export interface GearRecommendResponse {
   summaryReason: string;
   recommendedProducts: RecommendedProductDto[];
   suggestedCustomBuild?: SuggestedCustomBuildDto | null;
+  recommendationId?: string | null;
+  modelVersion?: string | null;
+  catalogVersion?: string | null;
+  resultStatus?: string | null;
+  alternativeProducts?: RecommendedProductDto[];
+  recommendedBuilds?: AiOptimizedBuildDto[];
+  appliedCriteria?: Record<string, unknown> | null;
+  suggestedAdjustments?: string[];
+  minCategoryPrice?: number | null;
+}
+
+export interface AiChatMessageDto {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface AiChatResponse {
+  source: string;
+  modelVersion?: string | null;
+  catalogVersion?: string | null;
+  recommendationId?: string | null;
+  intent: string;
+  resultStatus?: string | null;
+  reply: string;
+  followUpQuestion?: string | null;
+  extractedCriteria?: Record<string, unknown> | null;
+  recommendedProducts: RecommendedProductDto[];
+  alternativeProducts?: RecommendedProductDto[];
+  suggestedCustomBuild?: SuggestedCustomBuildDto | null;
+  recommendedBuilds?: AiOptimizedBuildDto[];
+  suggestedAdjustments?: string[];
+  bundleResult?: AiSetupBundleResponse | null;
+}
+
+export interface AiSuggest3DBuildRequest {
+  productSlug: string;
+  categorySlug?: string | null;
+  prompt?: string | null;
+  gameGenres?: string[];
+  gripStyle?: string | null;
+  soundPreference?: string | null;
+  budgetVnd?: number;
+  preferredColor?: string | null;
+  selectedComponentCodes?: string[];
+  lockedComponentCodes?: string[];
+  optimizationMode?: "balanced" | "budget" | "performance" | "sound" | "aesthetic" | "preserve" | string;
+  preserveSelectedComponents?: boolean;
+}
+
+export interface AiSuggest3DBuildResponse {
+  source: string;
+  modelVersion?: string | null;
+  catalogVersion?: string | null;
+  status: string;
+  productSlug: string;
+  productName?: string | null;
+  compatible: boolean;
+  summaryReason: string;
+  recommendedBuild?: AiOptimizedBuildDto | null;
+  builds: AiOptimizedBuildDto[];
+  upgradeBuild?: AiOptimizedBuildDto | null;
+  minRequiredBudget?: number | null;
+}
+
+export interface AiRelatedProductItemDto {
+  id: string;
+  slug: string;
+  productName: string;
+  brand: string;
+  categoryName: string;
+  categorySlug: string;
+  actualPrice: number;
+  shortDesc?: string | null;
+  specsJson?: string | null;
+  imageUrl?: string | null;
+  matchScore: number;
+  reason: string;
+  isCustomizable3D: boolean;
+  isShowroomAvailable: boolean;
+  model3DType: string;
+  totalStockQty: number;
+  stockStatus: string;
+}
+
+export interface AiRelatedProductsResponse {
+  source: string;
+  modelVersion?: string | null;
+  catalogVersion?: string | null;
+  baseProductSlug: string;
+  sectionLabel: string;
+  items: AiRelatedProductItemDto[];
+}
+
+export interface AiBundleAlternativeDto {
+  slug: string;
+  productName: string;
+  actualPrice: number;
+  imageUrl?: string | null;
+  inStock: boolean;
+  defaultVariantId?: string | null;
+}
+
+export interface AiBundleItemDto {
+  categorySlug: string;
+  categoryName: string;
+  slug: string;
+  productName: string;
+  actualPrice: number;
+  imageUrl?: string | null;
+  isCustomizable3D: boolean;
+  isShowroomAvailable: boolean;
+  inStock: boolean;
+  locked: boolean;
+  defaultVariantId?: string | null;
+  alternatives: AiBundleAlternativeDto[];
+}
+
+export interface AiBundleOptionDto {
+  tier: string;
+  label: string;
+  totalPrice: number;
+  budgetStatus: string;
+  budgetDifference: number;
+  remainingBudget?: number | null;
+  items: AiBundleItemDto[];
+  bookableSlugs: string[];
+  bookingLimitNote?: string | null;
+  explanation: string;
+}
+
+export interface AiCategoryMinimumDto {
+  categorySlug: string;
+  categoryName: string;
+  minPrice: number;
+  cheapestProductName: string;
+}
+
+export interface AiSetupBundleResponse {
+  source: string;
+  modelVersion?: string | null;
+  catalogVersion?: string | null;
+  status: string;
+  totalBudgetVnd: number;
+  minRequiredBudget?: number | null;
+  shortfallVnd?: number | null;
+  missingCategories: string[];
+  categoryMinimums?: AiCategoryMinimumDto[];
+  summaryReason: string;
+  bundles: AiBundleOptionDto[];
+  suggestedAdjustments?: string[];
+}
+
+export interface AiFeedbackRequest {
+  recommendationId?: string;
+  productId?: string;
+  productSlug?: string;
+  modelVersion?: string;
+  catalogVersion?: string;
+  rankPosition?: number;
+  feedbackType: string;
+  signalType?: string;
+  sessionId?: string;
+}
+
+export interface AiCatalogSyncResultDto {
+  succeeded: boolean;
+  catalogVersion?: string | null;
+  indexedItems: number;
+  indexedCategories: number;
+  reindexedVectors: boolean;
+  attemptedAtUtc: string;
+  message?: string | null;
+}
+
+export interface AiInsightsResponse {
+  hasSufficientData: boolean;
+  statusMessage: string;
+  modelVersion: string;
+  catalogVersion?: string | null;
+  catalogFreshness: string;
+  lastSuccessfulSyncUtc?: string | null;
+  indexedProducts: number;
+  indexedCategories: number;
+  remoteAiConfigured: boolean;
+  remoteAiHealthy: boolean;
+  totalConsultations: number;
+  avgLatencyMs?: number | null;
+  p50LatencyMs?: number | null;
+  p95LatencyMs?: number | null;
+  successRate?: number | null;
+  errorRate?: number | null;
+  fallbackRate?: number | null;
+  noMatchRate?: number | null;
+  overBudgetViolationRate?: number | null;
+  wrongCategoryViolationRate?: number | null;
+  incompatibleBuildRate?: number | null;
+  recommendationCtr?: number | null;
+  addToCartRate?: number | null;
+  helpfulFeedbackRate?: number | null;
+  totalImpressions: number;
+  totalClicks: number;
+  totalAddToCartFromAi: number;
+  totalFeedbackCount: number;
+  feedbackBreakdown: Record<string, number>;
+  endpointCounts: Record<string, number>;
 }
 
 // ============================================================================

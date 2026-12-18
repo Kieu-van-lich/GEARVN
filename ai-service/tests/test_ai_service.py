@@ -7,8 +7,13 @@ from app.main import app
 
 
 class AiServiceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        os.environ["AI_ALLOW_INSECURE_DEV"] = "true"
+        os.environ.pop("AI_API_KEY", None)
+
     def tearDown(self) -> None:
         os.environ.pop("AI_API_KEY", None)
+        os.environ.pop("AI_ALLOW_INSECURE_DEV", None)
 
     def test_health_reports_phase5_ml_ready(self) -> None:
         with TestClient(app) as client:
