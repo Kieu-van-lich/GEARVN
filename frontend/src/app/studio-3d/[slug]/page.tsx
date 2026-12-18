@@ -11,8 +11,8 @@ export default async function Studio3DProductPage({
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-[#0A0A0C] px-6 py-16 text-center text-sm text-[#9E9A91]">
-          Đang khởi tạo không gian GEARVN 3D Studio...
+        <div className="min-h-screen bg-[#0D0D0F] px-6 py-16 text-center text-sm text-[#B1B1B8]">
+          Đang khởi tạo Xưởng tùy chỉnh GEARVN Studio 3D…
         </div>
       }
     >

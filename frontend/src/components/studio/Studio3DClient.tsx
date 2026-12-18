@@ -4,6 +4,22 @@ import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertTriangle,
+  CalendarClock,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Cpu,
+  Info,
+  Loader2,
+  Minimize2,
+  Maximize2,
+  Share2,
+  ShoppingBag,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
 import type { CameraPreset } from "@/components/studio/Studio3DCanvas";
 import {
   evaluateConfigurationLocally,
@@ -19,7 +35,8 @@ import {
   playSwitchSound,
 } from "@/components/studio/sound-engine";
 import { apiFetch } from "@/lib/api-client";
-import { formatVnd, getFallbackProductImage } from "@/lib/format";
+import { formatVnd } from "@/lib/format";
+import { resolveStudioPreviewMedia } from "@/lib/variant-media";
 import type {
   CalculatePriceRequest,
   CalculatePriceResponse,
@@ -38,13 +55,8 @@ const Studio3DCanvas = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="flex h-[360px] w-full items-center justify-center rounded-2xl border border-white/10 bg-[#111115] sm:h-[460px] lg:h-[580px]">
-        <div className="flex flex-col items-center gap-2 text-center">
-          <span className="h-8 w-8 animate-spin rounded-full border-2 border-white/15 border-t-[#D84A2E]" />
-          <p className="font-mono-tech text-xs text-[#9E9A91]">
-            Đang nạp mô hình 3D Atelier...
-          </p>
-        </div>
+      <div className="flex h-[330px] w-full items-center justify-center rounded-2xl border border-white/12 bg-[#19191C] sm:h-[430px] lg:h-[520px]">
+        <p className="text-sm text-[#B1B1B8]">Đang chuẩn bị khung xem sản phẩm…</p>
       </div>
     ),
   },
@@ -57,49 +69,49 @@ const CURATED_AI_FALLBACKS: Record<
   "gearvn-k75-pro": {
     thock: {
       codes: ["case-obsidian", "plate-pc", "sw-oilking", "kc-a-chalk", "kc-m-obsidian", "kc-ac-vermilion", "k75-srv-lube"],
-      reason: "AI Đề xuất (Thock): Polycarbonate plate kết hợp Gateron Oil King và dịch vụ Lube + cân Stab tại xưởng cho âm trầm sâu gọn.",
+      reason: "Gợi ý âm trầm (Thock): Plate Polycarbonate cùng Gateron Oil King và cân chỉnh stab thủ công tại xưởng.",
     },
     clack: {
       codes: ["case-titanium", "plate-brass", "sw-panda", "kc-a-dolch", "kc-m-slate", "kc-ac-brass"],
-      reason: "AI Đề xuất (Clack): Vỏ Raw Titanium phối tạ & plate đồng thau CNC cùng Holy Panda V2 cho âm phản hồi đanh rõ.",
+      reason: "Gợi ý âm đanh rõ (Clack): Vỏ Raw Titanium phối plate đồng thau CNC cùng switch Holy Panda V2.",
     },
     creamy: {
       codes: ["case-ewhite", "plate-fr4", "sw-cream", "kc-a-chalk", "kc-m-navy", "kc-ac-vermilion"],
-      reason: "AI Đề xuất (Creamy): Plate FR4 + KTT Strawberry V2 mang lại cảm giác gõ êm mượt, cân bằng lực nhấn.",
+      reason: "Gợi ý âm mượt êm (Creamy): Plate FR4 kết hợp KTT Strawberry V2 cho cảm giác nhấn cân bằng.",
     },
     silent: {
       codes: ["case-cobalt", "plate-pc", "sw-silent", "kc-a-graphite", "kc-m-slate", "kc-ac-cobalt"],
-      reason: "AI Đề xuất (Silent): Plate PC kết hợp Gazzew Boba U4 triệt tiêu tiếng ồn tối đa cho môi trường làm việc yên tĩnh.",
+      reason: "Gợi ý êm yên tĩnh (Silent): Plate PC phối Gazzew Boba U4 giảm tối đa tiếng ồn văn phòng.",
     },
   },
   "gearvn-arc-01": {
     thock: {
       codes: ["hp-m-raw", "hp-r-champagne", "hp-e-espresso", "hp-c-xlr"],
-      reason: "AI Đề xuất Audiophile: Khung Titanium Thổi Hạt nguyên bản + đệm da cừu Espresso và cáp Balanced 4-Pin XLR cho dải trung ấm giàu chi tiết.",
+      reason: "Gợi ý kiểm âm: Khung Titanium Thổi Hạt, đệm da cừu Espresso và cáp Balanced 4-Pin XLR.",
     },
   },
   "gearvn-m1-pro": {
     thock: {
       codes: ["ms-s-titanium", "ms-w-vermilion", "ms-b-accent", "ms-f-8k"],
-      reason: "AI Đề xuất Esports 8K: Vỏ hợp kim magie 49g + Combo Receiver 8000Hz & Grip Tape tối ưu tốc độ phản hồi FPS.",
+      reason: "Gợi ý thi đấu 8K: Vỏ hợp kim magie 49g kết hợp Receiver 8.000 Hz và Grip Tape.",
     },
   },
   "gearvn-k65-he": {
     thock: {
       codes: ["k65-case-stealth", "k65-plate-fr4", "k65-sw-amber", "k65-kc-carbon", "k65-ac-gold", "k65-srv-calib"],
-      reason: "AI Đề xuất (Thock HE): Raptor HE Hall Effect kết hợp plate FR4 và hiệu chuẩn Rapid Trigger 0.1mm cho âm trầm chắc tay.",
+      reason: "Gợi ý Hall Effect trầm chắc: Switch Raptor HE cùng plate FR4 và hiệu chuẩn Rapid Trigger 0.1mm.",
     },
     clack: {
       codes: ["k65-case-frost", "k65-plate-cf", "k65-sw-jade", "k65-kc-chalk", "k65-ac-cobalt", "k65-srv-calib"],
-      reason: "AI Đề xuất (Clack 8K): Plate Carbon Fiber + Magnetic Jade Pro mang lại phản hồi siêu nhanh và âm clack sắc nét.",
+      reason: "Gợi ý Hall Effect phản hồi nhanh: Plate Carbon Fiber kết hợp Magnetic Jade Pro.",
     },
     creamy: {
       codes: ["k65-case-vermilion", "k65-plate-fr4", "k65-sw-lekker", "k65-kc-cobalt", "k65-ac-vermilion", "k65-srv-calib"],
-      reason: "AI Đề xuất (Creamy HE): Lekker L45 tuyến tính kết hợp plate FR4 tạo cảm giác lướt nhẹ mượt cho mọi pha strafe FPS.",
+      reason: "Gợi ý Hall Effect lướt mượt: Lekker L45 cùng plate FR4 giảm chấn.",
     },
     silent: {
       codes: ["k65-case-stealth", "k65-plate-fr4", "k65-sw-lekker", "k65-kc-carbon", "k65-ac-cobalt"],
-      reason: "AI Đề xuất (Gọn êm): Vỏ Stealth Carbon phối FR4 giảm chấn hạn chế tiếng vang khi gõ và chơi game ban đêm.",
+      reason: "Gợi ý Hall Effect gọn êm: Vỏ Stealth Carbon phối FR4 giảm vang.",
     },
   },
 };
@@ -128,8 +140,8 @@ const VARIANT_TO_STUDIO_CODES: Record<string, Record<string, string[]>> = {
     "gvn-m1p-cob": ["ms-w-cobalt"],
   },
   "gearvn-arc-01": {
-    "obsidian-vermilion": ["hp-m-carbon", "hp-r-vermilion"],
-    "gvn-arc01-obs": ["hp-m-carbon", "hp-r-vermilion"],
+    "obsidian-vermilion": ["hp-m-obsidian", "hp-r-vermilion"],
+    "gvn-arc01-obs": ["hp-m-obsidian", "hp-r-vermilion"],
     "raw-titanium": ["hp-m-raw"],
     "gvn-arc01-raw": ["hp-m-raw"],
     "cobalt-nocturne": ["hp-m-carbon", "hp-r-cobalt"],
@@ -146,11 +158,134 @@ function resolveVariantPresetCodes(productSlug: string, variantParam: string | n
   return productMap[variantParam.trim().toLowerCase()] ?? [];
 }
 
-interface Studio3DClientProps {
-  slug: string;
+interface StudioStepDef {
+  id: string;
+  stepNumber: number;
+  title: string;
+  subtitle: string;
+  groupKeys: string[];
+  isReviewStep?: boolean;
 }
 
-export function Studio3DClient({ slug }: Studio3DClientProps) {
+/**
+ * Gom 7 nhóm K-75 thành đúng 5 bước dễ hiểu theo Prompt.md 3.5;
+ * giữ cấu trúc phù hợp với dữ liệu thực cho K-65 HE, ARC-01, M1 Pro và mẫu khác.
+ */
+function buildStudioSteps(catalog: CustomizerCatalogDto): StudioStepDef[] {
+  const sorted = [...catalog.groups].sort((a, b) => a.sortOrder - b.sortOrder);
+  const keySet = new Set(sorted.map((g) => g.groupKey));
+
+  if (catalog.productSlug.toLowerCase() === "gearvn-k75-pro") {
+    return [
+      {
+        id: "step-1-case",
+        stepNumber: 1,
+        title: "Vỏ & tạ đáy",
+        subtitle: "Chọn vật liệu vỏ nhôm CNC, Titanium hoặc Polycarbonate",
+        groupKeys: ["caseFinish"].filter((k) => keySet.has(k)),
+      },
+      {
+        id: "step-2-feel",
+        stepNumber: 2,
+        title: "Tấm định vị & switch",
+        subtitle: "Quyết định cảm giác gõ và chất âm bàn phím",
+        groupKeys: ["plate", "switchType"].filter((k) => keySet.has(k)),
+      },
+      {
+        id: "step-3-keycaps",
+        stepNumber: 3,
+        title: "Keycap ký tự, chức năng & điểm nhấn",
+        subtitle: "Phối màu phím chính, phím chức năng và phím Esc nổi bật",
+        groupKeys: ["keycapAlpha", "keycapMod", "keycapAccent"].filter((k) => keySet.has(k)),
+      },
+      {
+        id: "step-4-services",
+        stepNumber: 4,
+        title: "Dịch vụ tùy chọn",
+        subtitle: "Cân chỉnh switch thủ công và khắc laser cá nhân hóa",
+        groupKeys: ["services"].filter((k) => keySet.has(k)),
+      },
+      {
+        id: "step-5-review",
+        stepNumber: 5,
+        title: "Kiểm tra cấu hình & tổng tiền",
+        subtitle: "Đối chiếu bảng kê linh kiện, giá nền và khoản cộng thêm",
+        groupKeys: [],
+        isReviewStep: true,
+      },
+    ];
+  }
+
+  if (catalog.productSlug.toLowerCase() === "gearvn-k65-he") {
+    return [
+      {
+        id: "k65-1",
+        stepNumber: 1,
+        title: "Vỏ CNC 65%",
+        subtitle: "Chọn màu hoàn thiện khung nhôm Top-Mount",
+        groupKeys: ["caseFinish"].filter((k) => keySet.has(k)),
+      },
+      {
+        id: "k65-2",
+        stepNumber: 2,
+        title: "Plate & Switch từ tính",
+        subtitle: "Chọn độ cứng plate và switch Hall Effect Rapid Trigger",
+        groupKeys: ["plate", "switchType"].filter((k) => keySet.has(k)),
+      },
+      {
+        id: "k65-3",
+        stepNumber: 3,
+        title: "Keycap & cụm điều hướng",
+        subtitle: "Chọn bộ keycap PBT và phím nhấn",
+        groupKeys: ["keycapAlpha", "keycapAccent"].filter((k) => keySet.has(k)),
+      },
+      {
+        id: "k65-4",
+        stepNumber: 4,
+        title: "Hiệu chuẩn & khắc tên",
+        subtitle: "Tùy chọn cân chỉnh Deadzone 0.1mm và khắc laser",
+        groupKeys: ["services"].filter((k) => keySet.has(k)),
+      },
+      {
+        id: "k65-5",
+        stepNumber: 5,
+        title: "Kiểm tra cấu hình & tổng tiền",
+        subtitle: "Xem toàn bộ linh kiện đã chọn và tổng chi phí",
+        groupKeys: [],
+        isReviewStep: true,
+      },
+    ];
+  }
+
+  // Generic tailored steps for ARC-01, M1 Pro, or any backend customizable product
+  const steps: StudioStepDef[] = sorted.map((g, idx) => ({
+    id: `step-${g.groupKey}`,
+    stepNumber: idx + 1,
+    title: g.label.replace(/^\d+\.\s*/, "").trim(),
+    subtitle: g.isRequired ? "Lựa chọn bắt buộc" : "Lựa chọn bổ sung",
+    groupKeys: [g.groupKey],
+  }));
+
+  steps.push({
+    id: "step-review",
+    stepNumber: steps.length + 1,
+    title: "Kiểm tra cấu hình & tổng tiền",
+    subtitle: "Đối chiếu bảng kê linh kiện trước khi đặt mua",
+    groupKeys: [],
+    isReviewStep: true,
+  });
+
+  return steps;
+}
+
+const SOUND_LABELS: Record<string, string> = {
+  thock: "Trầm ấm (Thock)",
+  clack: "Đanh rõ (Clack)",
+  creamy: "Mượt êm (Creamy)",
+  silent: "Yên tĩnh (Silent)",
+};
+
+export function Studio3DClient({ slug }: { slug: string }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const addCartItem = useCartStore((s) => s.addItem);
@@ -159,8 +294,12 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
   const codesParam = searchParams.get("codes");
   const variantParam = searchParams.get("variant");
 
-  const [catalog, setCatalog] = useState<CustomizerCatalogDto | null>(() => findOfflineCatalog(slug));
-  const [unsupportedSlug, setUnsupportedSlug] = useState<boolean>(() => findOfflineCatalog(slug) === null);
+  const [catalog, setCatalog] = useState<CustomizerCatalogDto | null>(() =>
+    findOfflineCatalog(slug),
+  );
+  const [unsupportedSlug, setUnsupportedSlug] = useState<boolean>(
+    () => findOfflineCatalog(slug) === null,
+  );
   const [isOfflineFallback, setIsOfflineFallback] = useState(false);
   const [isCatalogLoading, setIsCatalogLoading] = useState(true);
 
@@ -172,9 +311,13 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
       ? mergeCodesWithDefaults(initial, preset)
       : getDefaultSelectedCodes(initial);
   });
+
   const [engravingText, setEngravingText] = useState("");
   const [serverPricing, setServerPricing] = useState<CalculatePriceResponse | null>(null);
   const [isPricingSyncing, setIsPricingSyncing] = useState(false);
+
+  const [openStepIndex, setOpenStepIndex] = useState<number>(0);
+  const [compactMobileStage, setCompactMobileStage] = useState(false);
 
   const [explodeFactor, setExplodeFactor] = useState(0);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>("hero");
@@ -196,6 +339,8 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
   } | null>(null);
 
   const dirtyAfterSaveRef = useRef(false);
+  const catalogSeqRef = useRef(0);
+  const pricingSeqRef = useRef(0);
 
   useEffect(() => {
     return () => {
@@ -203,9 +348,10 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
     };
   }, []);
 
-  // Load catalog + optionally restore ?build= or ?codes=
+  // Load catalog + restore ?build=, ?codes=, or ?variant= with sequence & abort race guard
   useEffect(() => {
-    let active = true;
+    const seq = ++catalogSeqRef.current;
+    const controller = new AbortController();
 
     async function loadStudio() {
       dirtyAfterSaveRef.current = false;
@@ -213,6 +359,7 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
       setStatusNotice(null);
       setAiMessage(null);
       setServerPricing(null);
+      setOpenStepIndex(0);
 
       let resolvedCatalog: CustomizerCatalogDto | null = findOfflineCatalog(slug);
       let usedOffline = false;
@@ -220,14 +367,15 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
       try {
         const apiCatalog = await apiFetch<CustomizerCatalogDto>(
           `/api/customizer/${encodeURIComponent(slug)}`,
-          { trackColdStart: true },
+          { trackColdStart: true, signal: controller.signal },
         );
+        if (controller.signal.aborted || seq !== catalogSeqRef.current) return;
         resolvedCatalog = apiCatalog;
         setUnsupportedSlug(false);
       } catch {
+        if (controller.signal.aborted || seq !== catalogSeqRef.current) return;
         const offline = findOfflineCatalog(slug);
         if (!offline) {
-          if (!active) return;
           setCatalog(null);
           setUnsupportedSlug(true);
           setIsOfflineFallback(false);
@@ -240,12 +388,11 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
         setUnsupportedSlug(false);
       }
 
-      if (!active) return;
+      if (controller.signal.aborted || seq !== catalogSeqRef.current) return;
 
       setCatalog(resolvedCatalog);
       setIsOfflineFallback(usedOffline);
 
-      // Determine initial selected codes
       let initialCodes = getDefaultSelectedCodes(resolvedCatalog);
       let initialEngraving = "";
       let restoredShareCode: string | null = null;
@@ -255,20 +402,24 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
         try {
           const saved = await apiFetch<SavedConfigurationDto>(
             `/api/customizer/configurations/${encodeURIComponent(buildParam)}`,
-            { trackColdStart: false },
+            { trackColdStart: false, signal: controller.signal },
           );
-          if (active && saved.productSlug.toLowerCase() === resolvedCatalog.productSlug.toLowerCase()) {
+          if (
+            !controller.signal.aborted &&
+            seq === catalogSeqRef.current &&
+            saved.productSlug.toLowerCase() === resolvedCatalog.productSlug.toLowerCase()
+          ) {
             initialCodes = saved.selectedComponentCodes;
             initialEngraving = saved.engravingText || "";
             restoredShareCode = saved.shareCode;
             restoredId = saved.id;
             setStatusNotice({
               type: "info",
-              text: `Đã khôi phục cấu hình chia sẻ ${saved.shareCode}.`,
+              text: `Đã phục hồi cấu hình chia sẻ ${saved.shareCode}.`,
             });
           }
         } catch {
-          if (active) {
+          if (!controller.signal.aborted && seq === catalogSeqRef.current) {
             setStatusNotice({
               type: "info",
               text: `Không tải được mã cấu hình ${buildParam}; đang hiển thị cấu hình mặc định.`,
@@ -293,7 +444,7 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
         }
       }
 
-      if (!active) return;
+      if (controller.signal.aborted || seq !== catalogSeqRef.current) return;
       setSelectedCodes((prev) =>
         dirtyAfterSaveRef.current && !buildParam && !codesParam && !variantParam
           ? mergeCodesWithDefaults(resolvedCatalog, prev)
@@ -306,12 +457,10 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
     }
 
     void loadStudio();
-    return () => {
-      active = false;
-    };
+    return () => controller.abort();
   }, [slug, buildParam, codesParam, variantParam]);
 
-  // Fast 0ms client-side pricing & compatibility check
+  // 0ms client-side pricing & compatibility mirror
   const localPricing = useMemo<CalculatePriceResponse>(() => {
     if (!catalog) {
       return {
@@ -332,10 +481,11 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
     return evaluateConfigurationLocally(catalog, selectedCodes, engravingText);
   }, [catalog, engravingText, selectedCodes, slug]);
 
-  // Debounced 250ms Backend BOM reconciliation
+  // Debounced server BOM reconciliation with AbortController + sequence guard
   useEffect(() => {
     if (!catalog || isCatalogLoading || isOfflineFallback) return;
-    let active = true;
+    const seq = ++pricingSeqRef.current;
+    const controller = new AbortController();
     const activeSlug = catalog.productSlug;
 
     const timer = setTimeout(async () => {
@@ -350,51 +500,68 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
           method: "POST",
           body: JSON.stringify(payload),
           trackColdStart: false,
+          signal: controller.signal,
         });
-        if (active) {
+        if (!controller.signal.aborted && seq === pricingSeqRef.current) {
           setServerPricing(res);
         }
       } catch {
-        if (active) {
+        if (!controller.signal.aborted && seq === pricingSeqRef.current) {
           setServerPricing(null);
         }
       } finally {
-        if (active) setIsPricingSyncing(false);
+        if (!controller.signal.aborted && seq === pricingSeqRef.current) {
+          setIsPricingSyncing(false);
+        }
       }
-    }, 250);
+    }, 220);
 
     return () => {
-      active = false;
       clearTimeout(timer);
+      controller.abort();
     };
   }, [catalog, selectedCodes, engravingText, isCatalogLoading, isOfflineFallback]);
 
   const effectivePricing = serverPricing ?? localPricing;
 
-  // Map selected options by groupKey for 3D materials + UI state
   const selectedOptionsByGroup = useMemo(() => {
     if (!catalog) return {};
     const codeSet = new Set(selectedCodes.map((c) => c.toLowerCase()));
     const map: Record<string, CustomComponentOptionDto | undefined> = {};
     for (const group of catalog.groups) {
       const match = group.options.find((opt) => codeSet.has(opt.code.toLowerCase()));
-      if (match) {
-        map[group.groupKey] = match;
-      }
+      if (match) map[group.groupKey] = match;
     }
     return map;
   }, [catalog, selectedCodes]);
+
+  const groupsByKey = useMemo(() => {
+    const map: Record<string, CustomComponentGroupDto> = {};
+    if (catalog) {
+      for (const g of catalog.groups) map[g.groupKey] = g;
+    }
+    return map;
+  }, [catalog]);
+
+  const steps = useMemo(() => (catalog ? buildStudioSteps(catalog) : []), [catalog]);
+
+  const previewMediaBundle = useMemo(
+    () =>
+      resolveStudioPreviewMedia(
+        catalog?.productSlug ?? slug,
+        selectedOptionsByGroup,
+      ),
+    [catalog?.productSlug, slug, selectedOptionsByGroup],
+  );
+
+  const isKeyboard =
+    catalog?.model3DType === "KEYBOARD_75" || catalog?.model3DType === "KEYBOARD_65";
 
   const activeSoundProfile = useMemo(() => {
     const switchProfile = selectedOptionsByGroup.switchType?.soundProfile;
     const plateProfile = selectedOptionsByGroup.plate?.soundProfile;
     return normalizeSoundProfile(switchProfile, plateProfile);
   }, [selectedOptionsByGroup.switchType, selectedOptionsByGroup.plate]);
-
-  const sortedGroups = useMemo(
-    () => (catalog ? [...catalog.groups].sort((a, b) => a.sortOrder - b.sortOrder) : []),
-    [catalog],
-  );
 
   const handleSelectOption = useCallback(
     (group: CustomComponentGroupDto, option: CustomComponentOptionDto) => {
@@ -412,29 +579,14 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
           return [...withoutGroup, option.code];
         }
 
-        // MULTI or TEXT_INPUT toggle
         const exists = prev.some((c) => c.toLowerCase() === option.code.toLowerCase());
         if (exists) {
           return prev.filter((c) => c.toLowerCase() !== option.code.toLowerCase());
         }
         return [...prev, option.code];
       });
-
-      if (
-        soundEnabled &&
-        (catalog.model3DType === "KEYBOARD_75" || catalog.model3DType === "KEYBOARD_65") &&
-        (group.groupKey === "switchType" || group.groupKey === "plate")
-      ) {
-        const nextSwitch =
-          group.groupKey === "switchType"
-            ? option.soundProfile
-            : selectedOptionsByGroup.switchType?.soundProfile;
-        const nextPlate =
-          group.groupKey === "plate" ? option.soundProfile : selectedOptionsByGroup.plate?.soundProfile;
-        playSwitchSound(normalizeSoundProfile(nextSwitch, nextPlate));
-      }
     },
-    [catalog, selectedOptionsByGroup.plate, selectedOptionsByGroup.switchType, soundEnabled],
+    [catalog],
   );
 
   const handleEngravingChange = useCallback(
@@ -479,11 +631,9 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
 
     try {
       const req: GearRecommendRequest = {
-        gameGenres: catalog.model3DType === "MOUSE_PRO" ? ["FPS", "Esports"] : ["FPS", "Custom Typing"],
-        soundPreference:
-          catalog.model3DType === "KEYBOARD_75" || catalog.model3DType === "KEYBOARD_65"
-            ? aiTonePref
-            : null,
+        gameGenres:
+          catalog.model3DType === "MOUSE_PRO" ? ["FPS", "Esports"] : ["FPS", "Custom Typing"],
+        soundPreference: isKeyboard ? aiTonePref : null,
         gripStyle: catalog.model3DType === "MOUSE_PRO" ? "Claw" : null,
         budgetVnd: Math.max(catalog.basePrice + 2_500_000, 6_500_000),
         categorySlug:
@@ -508,7 +658,7 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
         setSavedConfigId(null);
         dirtyAfterSaveRef.current = true;
       }
-      setAiMessage(res.summaryReason || "Đã áp dụng cấu hình tối ưu theo AI Gear Advisor.");
+      setAiMessage(res.summaryReason || "Đã áp dụng cấu hình gợi ý.");
     } catch {
       const catalogFallbacks = CURATED_AI_FALLBACKS[catalog.productSlug];
       const preset =
@@ -526,7 +676,7 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
     } finally {
       setIsAiLoading(false);
     }
-  }, [aiTonePref, catalog]);
+  }, [aiTonePref, catalog, isKeyboard]);
 
   const saveConfigurationToServer = useCallback(async (): Promise<SavedConfigurationDto | null> => {
     if (!catalog) return null;
@@ -534,7 +684,7 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
       productSlug: catalog.productSlug,
       selectedComponentCodes: selectedCodes,
       engravingText: engravingText.trim() || null,
-      previewImageUrl: null,
+      previewImageUrl: previewMediaBundle.primary.imageUrl || null,
     };
 
     const saved = await apiFetch<SavedConfigurationDto>("/api/customizer/configurations", {
@@ -546,13 +696,13 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
     setSavedShareCode(saved.shareCode);
     dirtyAfterSaveRef.current = false;
 
-    const url = `/studio-3d/${catalog.productSlug}?build=${encodeURIComponent(saved.shareCode)}`;
+    const url = `/studio-3d/${encodeURIComponent(catalog.productSlug)}?build=${encodeURIComponent(saved.shareCode)}`;
     router.replace(url, { scroll: false });
     return saved;
-  }, [catalog, engravingText, router, selectedCodes]);
+  }, [catalog, engravingText, previewMediaBundle.primary.imageUrl, router, selectedCodes]);
 
   const handleSaveAndShare = useCallback(async () => {
-    if (!catalog || !effectivePricing.isValid || !effectivePricing.isInStock) return;
+    if (!catalog || !effectivePricing.isValid || !effectivePricing.isInStock || isSaving) return;
     setIsSaving(true);
     setStatusNotice(null);
 
@@ -562,7 +712,7 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
 
       const shareUrl =
         typeof window !== "undefined"
-          ? `${window.location.origin}/studio-3d/${catalog.productSlug}?build=${encodeURIComponent(saved.shareCode)}`
+          ? `${window.location.origin}/studio-3d/${encodeURIComponent(catalog.productSlug)}?build=${encodeURIComponent(saved.shareCode)}`
           : `/studio-3d/${catalog.productSlug}?build=${saved.shareCode}`;
 
       if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
@@ -571,26 +721,31 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
 
       setStatusNotice({
         type: "success",
-        text: `Đã lưu cấu hình (${saved.shareCode}) và sao chép liên kết chia sẻ.`,
+        text: `Đã lưu mã cấu hình ${saved.shareCode} và sao chép liên kết chia sẻ.`,
       });
     } catch (err) {
       const msg =
-        err instanceof Error
-          ? err.message
-          : "Không thể kết nối máy chủ để lưu mã chia sẻ lúc này.";
+        err instanceof Error ? err.message : "Không thể lưu cấu hình lên máy chủ lúc này.";
       setStatusNotice({
         type: "error",
-        text: msg.includes("fetch") || msg.includes("Failed")
-          ? "Backend API chưa kết nối — không thể lưu ShareCode lên máy chủ lúc này."
-          : msg,
+        text:
+          msg.includes("fetch") || msg.includes("Failed")
+            ? "Không thể kết nối máy chủ để lưu mã chia sẻ lúc này. Vui lòng thử lại."
+            : msg,
       });
     } finally {
       setIsSaving(false);
     }
-  }, [catalog, effectivePricing.isInStock, effectivePricing.isValid, saveConfigurationToServer]);
+  }, [
+    catalog,
+    effectivePricing.isInStock,
+    effectivePricing.isValid,
+    isSaving,
+    saveConfigurationToServer,
+  ]);
 
   const handleAddBuildToCart = useCallback(async () => {
-    if (!effectivePricing.isValid || !effectivePricing.isInStock) return;
+    if (!effectivePricing.isValid || !effectivePricing.isInStock || isAddingCart) return;
     setIsAddingCart(true);
     setStatusNotice(null);
 
@@ -622,18 +777,18 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
       if (ok) {
         setStatusNotice({
           type: "success",
-          text: `Đã thêm build ${targetShareCode || ""} vào giỏ hàng.`,
+          text: `Đã thêm cấu hình ${targetShareCode || ""} vào giỏ hàng.`,
         });
       } else {
         setStatusNotice({
           type: "error",
-          text: "Không thể thêm vào giỏ hàng — vui lòng kiểm tra kết nối Backend API.",
+          text: "Không thể thêm cấu hình vào giỏ lúc này. Vui lòng thử lại.",
         });
       }
     } catch {
       setStatusNotice({
         type: "error",
-        text: "Backend API chưa kết nối — hãy bật API server để đồng bộ cấu hình 3D vào giỏ hàng.",
+        text: "Không thể đồng bộ cấu hình vào giỏ hàng lúc này. Vui lòng thử lại sau giây lát.",
       });
     } finally {
       setIsAddingCart(false);
@@ -642,6 +797,7 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
     addCartItem,
     effectivePricing.isInStock,
     effectivePricing.isValid,
+    isAddingCart,
     saveConfigurationToServer,
     savedConfigId,
     savedShareCode,
@@ -655,14 +811,32 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
     return `/booking?${query}`;
   }, [catalog, savedShareCode, selectedCodes]);
 
+  const summarizeStepSelection = useCallback(
+    (step: StudioStepDef): string => {
+      if (step.isReviewStep) {
+        return `${effectivePricing.bomItems.length} hạng mục · ${formatVnd(effectivePricing.totalPrice)}`;
+      }
+      const names: string[] = [];
+      for (const gk of step.groupKeys) {
+        const group = groupsByKey[gk];
+        if (!group) continue;
+        const chosen = group.options.filter((opt) =>
+          selectedCodes.some((c) => c.toLowerCase() === opt.code.toLowerCase()),
+        );
+        for (const opt of chosen) names.push(opt.name);
+      }
+      if (names.length === 0) return "Chưa chọn (tùy chọn)";
+      return names.join(" · ");
+    },
+    [effectivePricing.bomItems.length, effectivePricing.totalPrice, groupsByKey, selectedCodes],
+  );
+
   if (isCatalogLoading && !catalog) {
     return (
-      <div className="flex min-h-[70vh] items-center justify-center bg-[#0A0A0C] px-4 text-[#F4F1EB]">
-        <div className="flex flex-col items-center gap-3 text-center">
-          <span className="h-9 w-9 animate-spin rounded-full border-2 border-white/15 border-t-[#D84A2E]" />
-          <p className="font-mono-tech text-xs text-[#9E9A91]">
-            Đang tải cấu hình Xưởng Custom 3D...
-          </p>
+      <div className="flex min-h-[70vh] items-center justify-center bg-[#0D0D0F] px-4 text-[#F5F5F7]">
+        <div className="flex items-center gap-3">
+          <Loader2 className="h-5 w-5 animate-spin text-[#F05A3E]" />
+          <p className="text-sm text-[#B1B1B8]">Đang tải cấu hình Studio 3D…</p>
         </div>
       </div>
     );
@@ -670,43 +844,39 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
 
   if (unsupportedSlug || !catalog) {
     return (
-      <div className="min-h-screen bg-[#0A0A0C] px-4 py-14 text-[#F4F1EB] sm:px-6 lg:px-10">
+      <div className="min-h-screen bg-[#0D0D0F] px-4 py-14 text-[#F5F5F7]">
         <div
           data-testid="studio-unsupported-state"
-          className="mx-auto max-w-2xl rounded-2xl border border-white/10 bg-[#131317] p-6 sm:p-8"
+          className="mx-auto max-w-2xl rounded-2xl border border-white/12 bg-[#19191C] p-6 sm:p-8"
         >
-          <span className="font-mono-tech inline-flex rounded-full border border-[#D84A2E]/40 bg-[#D84A2E]/15 px-3 py-0.5 text-[10px] uppercase tracking-widest text-[#EA5A3D]">
-            GEARVN Xưởng Custom 3D
-          </span>
-          <h1 className="mt-4 font-heading text-2xl font-semibold text-[#F4F1EB]">
-            Sản phẩm này không hỗ trợ Tùy chỉnh 3D
+          <p className="text-xs font-semibold text-[#F05A3E]">GEARVN Studio 3D</p>
+          <h1 className="mt-2 font-heading text-2xl font-bold">
+            Sản phẩm này không hỗ trợ tùy chỉnh 3D
           </h1>
-          <p className="mt-2 text-sm leading-relaxed text-[#9E9A91]">
-            Mẫu <span className="font-mono-tech text-[#F4F1EB]">{slug}</span> là phiên bản hoàn
-            thiện sẵn hoặc chưa có cấu trúc linh kiện Custom 3D. Bạn có thể xem chi tiết thông số
-            sản phẩm hoặc mở trực tiếp một trong 4 mẫu gear hỗ trợ Xưởng 3D bên dưới.
+          <p className="mt-2 text-sm leading-relaxed text-[#B1B1B8]">
+            Mẫu <span className="font-mono-tech text-[#F5F5F7]">{slug}</span> là sản phẩm hoàn thiện sẵn. Bạn có thể xem chi tiết sản phẩm hoặc mở 1 trong 4 mẫu hỗ trợ Studio 3D bên dưới.
           </p>
 
           <div className="mt-6 flex flex-wrap gap-3">
             <Link
               href={`/products/${encodeURIComponent(slug)}`}
               prefetch={false}
-              className="rounded-xl bg-[#D84A2E] px-4 py-2.5 text-xs font-semibold text-[#F4F1EB] transition hover:bg-[#EA5A3D]"
+              className="inline-flex min-h-[44px] items-center rounded-xl bg-[#C7381E] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#AE2E17]"
             >
               Xem chi tiết sản phẩm
             </Link>
             <Link
               href="/products"
               prefetch={false}
-              className="rounded-xl border border-white/15 bg-[#0A0A0C] px-4 py-2.5 text-xs font-medium text-[#F4F1EB] transition hover:border-white/35"
+              className="inline-flex min-h-[44px] items-center rounded-xl border border-white/20 px-5 py-2.5 text-sm font-semibold text-[#F5F5F7]"
             >
-              Quay lại danh mục Gear
+              Quay lại danh mục
             </Link>
           </div>
 
           <div className="mt-8 border-t border-white/10 pt-5">
-            <p className="font-mono-tech mb-3 text-[11px] uppercase tracking-wider text-[#9E9A91]">
-              4 Mẫu Gear hỗ trợ Studio 3D
+            <p className="mb-3 text-xs font-semibold text-[#B1B1B8]">
+              4 mẫu hỗ trợ Studio 3D
             </p>
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               {FLAGSHIP_STUDIO_TABS.map((tab) => (
@@ -714,12 +884,12 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
                   key={tab.slug}
                   href={`/studio-3d/${tab.slug}`}
                   prefetch={false}
-                  className="rounded-xl border border-white/10 bg-[#0A0A0C] px-3.5 py-2.5 transition hover:border-[#D84A2E]/60"
+                  className="rounded-xl border border-white/12 bg-[#0D0D0F] px-4 py-3 hover:border-[#E3482B]"
                 >
-                  <p className="font-heading text-sm font-semibold text-[#F4F1EB]">
+                  <p className="font-heading text-sm font-bold text-[#F5F5F7]">
                     {tab.shortLabel}
                   </p>
-                  <p className="font-mono-tech text-[11px] text-[#9E9A91]">{tab.categoryLabel}</p>
+                  <p className="text-xs text-[#B1B1B8]">{tab.categoryLabel}</p>
                 </Link>
               ))}
             </div>
@@ -729,44 +899,43 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
     );
   }
 
-  const fallbackImageUrl = getFallbackProductImage(catalog.productSlug, null);
+  const canPurchase =
+    effectivePricing.isValid && effectivePricing.isInStock && !isAddingCart;
 
   return (
-    <div className="min-h-screen bg-[#0A0A0C] pb-24 text-[#F4F1EB] lg:pb-8">
-      <div className="mx-auto w-full max-w-[1440px] px-4 py-6 sm:px-6 lg:px-10 lg:py-8">
-        {/* Top Studio Bar & Flagship Switcher */}
-        <div className="mb-6 flex flex-col gap-4 border-b border-white/10 pb-5 lg:flex-row lg:items-end lg:justify-between">
+    <div className="min-h-screen bg-[#0D0D0F] pb-32 text-[#F5F5F7] lg:pb-12">
+      <div className="atelier-container py-4 sm:py-6">
+        {/* Compact Studio Header + Single-row Model Switcher */}
+        <div className="mb-5 flex flex-col gap-3 border-b border-white/10 pb-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0">
-            <div className="mb-2 flex flex-wrap items-center gap-2">
-              <span className="font-mono-tech rounded-full border border-[#D84A2E]/40 bg-[#D84A2E]/15 px-3 py-0.5 text-[10px] uppercase tracking-widest text-[#EA5A3D]">
-                GEARVN Xưởng Custom 3D
-              </span>
-              <span className="font-mono-tech rounded-full border border-white/15 bg-[#131317] px-3 py-0.5 text-[10px] text-[#C89B6E]">
-                Giá kit từ {formatVnd(catalog.basePrice)}
-              </span>
-              {isOfflineFallback && (
-                <span className="font-mono-tech rounded-full border border-[#C89B6E]/35 bg-[#C89B6E]/10 px-3 py-0.5 text-[10px] text-[#C89B6E]">
-                  Dữ liệu Studio mẫu (API chưa kết nối)
-                </span>
-              )}
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="font-heading text-xl font-bold tracking-tight text-[#F5F5F7] sm:text-2xl">
+                {catalog.productName}
+              </h1>
               {savedShareCode && (
                 <span
                   data-testid="active-share-code"
-                  className="font-mono-tech rounded-full border border-emerald-400/35 bg-emerald-400/10 px-3 py-0.5 text-[10px] text-emerald-300"
+                  className="font-mono-tech rounded-md border border-emerald-400/35 bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-300"
                 >
-                  ShareCode: {savedShareCode}
+                  Mã: {savedShareCode}
+                </span>
+              )}
+              {isOfflineFallback && (
+                <span className="rounded-md border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-xs text-amber-200">
+                  Dữ liệu xem trước
                 </span>
               )}
             </div>
-            <h1 className="font-heading text-2xl font-semibold tracking-tight text-[#F4F1EB] sm:text-3xl">
-              {catalog.productName}
-            </h1>
-            <p className="mt-1 text-sm text-[#9E9A91]">
-              Giá kit nền {formatVnd(catalog.basePrice)} · Tổng giá build cộng theo linh kiện bạn chọn bên dưới.
+            <p className="mt-0.5 text-xs text-[#B1B1B8] sm:text-sm">
+              Khung nền{" "}
+              <span className="tabular-price font-semibold text-[#F5F5F7]">
+                {formatVnd(catalog.basePrice)}
+              </span>{" "}
+              · cộng từng linh kiện tùy chọn
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {FLAGSHIP_STUDIO_TABS.map((tab) => {
               const active = tab.slug === catalog.productSlug;
               return (
@@ -774,29 +943,52 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
                   key={tab.slug}
                   href={`/studio-3d/${tab.slug}`}
                   prefetch={false}
-                  className={`rounded-xl border px-3.5 py-2 text-left transition ${
+                  className={`min-h-[40px] shrink-0 rounded-xl border px-3.5 py-2 text-xs font-semibold transition-colors ${
                     active
-                      ? "border-[#D84A2E] bg-[#D84A2E]/15 text-[#F4F1EB]"
-                      : "border-white/10 bg-[#131317] text-[#9E9A91] hover:border-white/25 hover:text-[#F4F1EB]"
+                      ? "border-[#E3482B] bg-[#C7381E] text-white"
+                      : "border-white/12 bg-[#19191C] text-[#B1B1B8] hover:border-white/30 hover:text-[#F5F5F7]"
                   }`}
                 >
-                  <p className="font-heading text-xs font-semibold sm:text-sm">{tab.shortLabel}</p>
-                  <p className="font-mono-tech text-[10px] opacity-80">{tab.categoryLabel}</p>
+                  {tab.shortLabel}
                 </Link>
               );
             })}
           </div>
         </div>
 
-        {/* Main 2-Column Workbench */}
+        {/* MAIN WORKBENCH: 65% Stage (8 cols) / 35% Controls (4 cols) on Desktop */}
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
-          {/* Left Column: 3D Stage + Acoustic + AI Suggest */}
-          <div className="min-w-0 space-y-4 lg:sticky lg:top-24 lg:col-span-7">
+          {/* LEFT ~65%: Sticky Stage + Sound Test + AI Config */}
+          <div className="min-w-0 space-y-4 lg:sticky lg:top-20 lg:col-span-8">
+            <div className="flex items-center justify-between lg:hidden">
+              <span className="text-xs font-medium text-[#B1B1B8]">
+                Khung xem {previewMediaBundle.primary.colorName || catalog.productName}
+              </span>
+              <button
+                type="button"
+                onClick={() => setCompactMobileStage((v) => !v)}
+                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/15 bg-[#19191C] px-3 py-1 text-xs font-medium text-[#F5F5F7]"
+              >
+                {compactMobileStage ? (
+                  <>
+                    <Maximize2 className="h-3.5 w-3.5" />
+                    <span>Mở rộng khung xem</span>
+                  </>
+                ) : (
+                  <>
+                    <Minimize2 className="h-3.5 w-3.5" />
+                    <span>Thu gọn khung xem</span>
+                  </>
+                )}
+              </button>
+            </div>
+
             <Studio3DCanvas
               key={catalog.productSlug}
               modelType={catalog.model3DType}
               productName={catalog.productName}
-              fallbackImageUrl={fallbackImageUrl}
+              previewMedia={previewMediaBundle.primary}
+              gallery2D={previewMediaBundle.gallery}
               selectedOptionsByGroup={selectedOptionsByGroup}
               explodeFactor={explodeFactor}
               cameraPreset={cameraPreset}
@@ -804,8 +996,9 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
               autoRotate={autoRotate}
               soundTestEnabled={soundEnabled}
               engravingText={engravingText}
+              compactMobile={compactMobileStage}
               onModelClick={() => {
-                if (soundEnabled) {
+                if (soundEnabled && isKeyboard) {
                   playSwitchSound(activeSoundProfile);
                 }
               }}
@@ -814,70 +1007,86 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
               onToggleAutoRotate={() => setAutoRotate((v) => !v)}
             />
 
-            {/* Acoustic Sound Test & AI Quick Assist Strip */}
+            {/* Acoustic Sound Test (Keyboards) + AI Config Assist */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="rounded-2xl border border-white/10 bg-[#131317] p-4">
-                <div className="mb-2.5 flex items-center justify-between gap-2">
-                  <span className="font-mono-tech text-[11px] uppercase tracking-wider text-[#9E9A91]">
-                    Sound Test Atelier
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setSoundEnabled((s) => !s)}
-                    className={`font-mono-tech rounded-full border px-2.5 py-0.5 text-[10px] transition ${
-                      soundEnabled
-                        ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-300"
-                        : "border-white/10 text-[#9E9A91]"
-                    }`}
-                  >
-                    {soundEnabled ? "Âm thanh: BẬT" : "Âm thanh: TẮT"}
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    data-testid="test-sound-btn"
-                    onClick={() => playSwitchCadence(activeSoundProfile)}
-                    className="rounded-xl bg-[#D84A2E] px-3.5 py-2 text-xs font-semibold text-[#F4F1EB] transition hover:bg-[#EA5A3D]"
-                  >
-                    Test Sound ({activeSoundProfile})
-                  </button>
-                  {(["thock", "clack", "creamy", "silent"] as const).map((profile) => (
+              {isKeyboard && (
+                <div className="rounded-2xl border border-white/10 bg-[#19191C] p-4">
+                  <div className="mb-2.5 flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[#F5F5F7]">
+                      Nghe thử âm gõ
+                    </span>
                     <button
-                      key={profile}
                       type="button"
-                      onClick={() => playSwitchSound(profile)}
-                      className={`font-mono-tech rounded-lg border px-2.5 py-1.5 text-[11px] capitalize transition ${
-                        activeSoundProfile === profile
-                          ? "border-[#C89B6E] bg-[#C89B6E]/15 text-[#F4F1EB]"
-                          : "border-white/10 bg-white/[0.03] text-[#9E9A91] hover:text-[#F4F1EB]"
-                      }`}
+                      onClick={() => setSoundEnabled((s) => !s)}
+                      aria-pressed={soundEnabled}
+                      className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-white/15 bg-[#0D0D0F] px-2.5 py-1 text-xs text-[#B1B1B8] hover:text-[#F5F5F7]"
                     >
-                      {profile}
+                      {soundEnabled ? (
+                        <>
+                          <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
+                          <span>Đang bật</span>
+                        </>
+                      ) : (
+                        <>
+                          <VolumeX className="h-3.5 w-3.5" />
+                          <span>Đang tắt</span>
+                        </>
+                      )}
                     </button>
-                  ))}
-                </div>
-              </div>
+                  </div>
 
-              <div className="rounded-2xl border border-white/10 bg-[#131317] p-4">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid="test-sound-btn"
+                      onClick={() => playSwitchCadence(activeSoundProfile)}
+                      className="min-h-[40px] rounded-xl bg-[#C7381E] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#AE2E17]"
+                    >
+                      Nghe thử · {SOUND_LABELS[activeSoundProfile] ?? activeSoundProfile}
+                    </button>
+                    {(["thock", "clack", "creamy", "silent"] as const).map((profile) => (
+                      <button
+                        key={profile}
+                        type="button"
+                        onClick={() => playSwitchSound(profile)}
+                        className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-xs font-medium capitalize transition-colors ${
+                          activeSoundProfile === profile
+                            ? "border-[#E3482B] bg-[#E3482B]/15 text-[#F5F5F7]"
+                            : "border-white/12 bg-[#0D0D0F] text-[#B1B1B8] hover:text-[#F5F5F7]"
+                        }`}
+                      >
+                        {profile}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div
+                className={`rounded-2xl border border-white/10 bg-[#19191C] p-4 ${
+                  isKeyboard ? "" : "sm:col-span-2"
+                }`}
+              >
                 <div className="mb-2.5 flex items-center justify-between gap-2">
-                  <span className="font-mono-tech text-[11px] uppercase tracking-wider text-[#9E9A91]">
-                    AI Gear Advisor
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#F5F5F7]">
+                    <Cpu className="h-3.5 w-3.5 text-[#F05A3E]" />
+                    <span>Tư vấn cấu hình</span>
                   </span>
-                  {(catalog.model3DType === "KEYBOARD_75" || catalog.model3DType === "KEYBOARD_65") && (
+                  {isKeyboard && (
                     <select
-                      aria-label="Chất âm mong muốn"
+                      aria-label="Chọn gu âm thanh mong muốn"
                       value={aiTonePref}
                       onChange={(e) =>
-                        setAiTonePref(e.target.value as "thock" | "clack" | "creamy" | "silent")
+                        setAiTonePref(
+                          e.target.value as "thock" | "clack" | "creamy" | "silent",
+                        )
                       }
-                      className="font-mono-tech rounded-lg border border-white/15 bg-[#0A0A0C] px-2 py-1 text-[11px] text-[#F4F1EB]"
+                      className="min-h-[32px] rounded-lg border border-white/15 bg-[#0D0D0F] px-2.5 py-1 text-xs text-[#F5F5F7]"
                     >
-                      <option value="thock">Vibe: Thock trầm</option>
-                      <option value="clack">Vibe: Clack đanh</option>
-                      <option value="creamy">Vibe: Creamy êm</option>
-                      <option value="silent">Vibe: Silent văn phòng</option>
+                      <option value="thock">Chất âm: Trầm ấm (Thock)</option>
+                      <option value="clack">Chất âm: Đanh rõ (Clack)</option>
+                      <option value="creamy">Chất âm: Mượt êm (Creamy)</option>
+                      <option value="silent">Chất âm: Yên tĩnh (Silent)</option>
                     </select>
                   )}
                 </div>
@@ -887,9 +1096,9 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
                   data-testid="ai-suggest-build-btn"
                   disabled={isAiLoading}
                   onClick={() => void handleAiSuggestBuild()}
-                  className="w-full rounded-xl border border-[#C89B6E]/45 bg-[#C89B6E]/15 px-4 py-2 text-xs font-semibold text-[#F4F1EB] transition hover:border-[#C89B6E] hover:bg-[#C89B6E]/25 disabled:opacity-50"
+                  className="min-h-[40px] w-full rounded-xl border border-white/20 bg-[#0D0D0F] px-4 py-2 text-xs font-semibold text-[#F5F5F7] transition-colors hover:border-[#E3482B] disabled:opacity-50"
                 >
-                  {isAiLoading ? "AI đang phối cấu hình..." : "Gợi ý Build bằng AI"}
+                  {isAiLoading ? "Đang gợi ý cấu hình…" : "Gợi ý phối linh kiện tự động"}
                 </button>
               </div>
             </div>
@@ -897,128 +1106,284 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
             {aiMessage && (
               <div
                 data-testid="ai-build-reason"
-                className="rounded-2xl border border-[#C89B6E]/40 bg-[#C89B6E]/10 px-4 py-3 text-xs leading-relaxed text-[#F4F1EB]"
+                className="rounded-xl border border-white/15 bg-[#19191C] px-4 py-3 text-xs leading-relaxed text-[#F5F5F7]"
               >
                 {aiMessage}
               </div>
             )}
           </div>
 
-          {/* Right Column: Component Selector Groups + Validation + BOM + Actions */}
-          <div className="min-w-0 space-y-5 lg:col-span-5">
-            {/* Compatibility Errors & Warnings */}
-            {effectivePricing.compatibilityErrors.length > 0 && (
-              <div
-                data-testid="compatibility-error-banner"
-                className="rounded-2xl border border-[#D84A2E] bg-[#D84A2E]/15 p-4 text-sm text-[#F4F1EB]"
-              >
-                <p className="font-heading font-semibold text-[#EA5A3D]">
-                  Cảnh báo xung đột linh kiện
-                </p>
-                <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-[#F4F1EB]/90">
-                  {effectivePricing.compatibilityErrors.map((errMsg, idx) => (
-                    <li key={idx}>{errMsg}</li>
+          {/* RIGHT ~35%: Collapsible Step Controls + Permanently Pinned Total & CTA */}
+          <div className="min-w-0 lg:sticky lg:top-20 lg:col-span-4 lg:flex lg:max-h-[calc(100vh-11.25rem)] lg:flex-col lg:overflow-hidden lg:rounded-2xl lg:border lg:border-white/12 lg:bg-[#19191C]">
+            {/* Scrollable Steps Area (normal page flow on mobile; inner scroll on desktop so bottom summary is always visible) */}
+            <div className="space-y-3 lg:flex-1 lg:overflow-y-auto lg:p-4">
+              {/* Compatibility Errors */}
+              {effectivePricing.compatibilityErrors.length > 0 && (
+                <div
+                  data-testid="compatibility-error-banner"
+                  role="alert"
+                  className="rounded-xl border border-[#E3482B] bg-[#E3482B]/15 p-3.5 text-xs text-[#F5F5F7]"
+                >
+                  <p className="flex items-center gap-1.5 font-semibold text-[#F05A3E]">
+                    <AlertTriangle className="h-4 w-4 shrink-0" />
+                    <span>Cấu hình có linh kiện chưa tương thích</span>
+                  </p>
+                  <ul className="mt-1.5 list-disc space-y-1 pl-5 text-[#F5F5F7]/90">
+                    {effectivePricing.compatibilityErrors.map((errMsg, idx) => (
+                      <li key={idx}>{errMsg}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {effectivePricing.warnings.length > 0 && (
+                <div className="rounded-xl border border-amber-400/40 bg-amber-500/12 p-3 text-xs text-amber-200">
+                  {effectivePricing.warnings.map((w, idx) => (
+                    <p key={idx}>{w}</p>
                   ))}
-                </ul>
-              </div>
-            )}
+                </div>
+              )}
 
-            {effectivePricing.warnings.length > 0 && (
-              <div className="rounded-2xl border border-amber-400/40 bg-amber-400/10 p-3.5 text-xs text-amber-200">
-                {effectivePricing.warnings.map((w, idx) => (
-                  <p key={idx}>{w}</p>
-                ))}
-              </div>
-            )}
-
-            {/* Component Groups */}
-            <div className="space-y-4">
-              {sortedGroups.map((group) => {
-                const isTextGroup = group.selectionType.toUpperCase() === "TEXT_INPUT";
-                const textCapableOption = group.options.find((opt) => {
-                  const pbr = parsePbrJson(opt.pbrMaterialJson);
-                  return Boolean(pbr.supportsText);
-                });
+              {/* Accordion Steps (5 steps on K-75, tailored on other models) */}
+              {steps.map((step, idx) => {
+                const isOpen = openStepIndex === idx;
+                const summary = summarizeStepSelection(step);
 
                 return (
                   <section
-                    key={group.id}
-                    className="rounded-2xl border border-white/10 bg-[#131317] p-4"
+                    key={step.id}
+                    data-testid={`studio-step-${step.stepNumber}`}
+                    className={`rounded-2xl border transition-colors ${
+                      isOpen
+                        ? "border-[#E3482B]/60 bg-[#141417]"
+                        : "border-white/10 bg-[#141417]/75"
+                    }`}
                   >
-                    <div className="mb-3 flex items-center justify-between gap-2">
-                      <h2 className="font-heading text-sm font-semibold text-[#F4F1EB]">
-                        {group.label}
-                      </h2>
-                      <span className="font-mono-tech text-[10px] uppercase tracking-wider text-[#9E9A91]">
-                        {group.isRequired ? "Bắt buộc" : "Tùy chọn"}
-                      </span>
-                    </div>
+                    <button
+                      type="button"
+                      aria-expanded={isOpen}
+                      data-testid={`studio-step-toggle-${step.stepNumber}`}
+                      onClick={() => setOpenStepIndex(isOpen ? -1 : idx)}
+                      className="flex min-h-[56px] w-full items-center justify-between gap-3 px-4 py-3 text-left"
+                    >
+                      <div className="flex min-w-0 items-start gap-3">
+                        <span
+                          className={`font-mono-tech mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-xs font-bold ${
+                            isOpen
+                              ? "bg-[#C7381E] text-white"
+                              : "bg-white/10 text-[#B1B1B8]"
+                          }`}
+                        >
+                          {step.stepNumber}
+                        </span>
+                        <div className="min-w-0">
+                          <h2 className="font-heading text-sm font-bold text-[#F5F5F7]">
+                            {step.title}
+                          </h2>
+                          <p className="mt-0.5 truncate text-xs text-[#B1B1B8]">
+                            {summary}
+                          </p>
+                        </div>
+                      </div>
+                      {isOpen ? (
+                        <ChevronUp className="h-4 w-4 shrink-0 text-[#B1B1B8]" />
+                      ) : (
+                        <ChevronDown className="h-4 w-4 shrink-0 text-[#B1B1B8]" />
+                      )}
+                    </button>
 
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      {group.options.map((opt) => {
-                        const isSelected = selectedCodes.some(
-                          (c) => c.toLowerCase() === opt.code.toLowerCase(),
-                        );
-                        const outOfStock = opt.stockQty <= 0;
+                    {isOpen && (
+                      <div className="space-y-4 border-t border-white/10 px-4 pb-4 pt-3.5">
+                        <p className="text-xs text-[#B1B1B8]">{step.subtitle}</p>
 
-                        return (
-                          <button
-                            key={opt.id}
-                            type="button"
-                            data-testid={`option-${opt.code}`}
-                            disabled={outOfStock}
-                            onClick={() => handleSelectOption(group, opt)}
-                            className={`flex items-start gap-3 rounded-xl border p-3 text-left transition ${
-                              isSelected
-                                ? "border-[#D84A2E] bg-[#D84A2E]/12"
-                                : "border-white/10 bg-[#0A0A0C]/65 hover:border-white/25"
-                            } ${outOfStock ? "cursor-not-allowed opacity-45" : ""}`}
-                          >
-                            <span
-                              className="mt-0.5 h-5 w-5 shrink-0 rounded-full border border-white/25"
-                              style={{ backgroundColor: opt.swatchHex || "#232429" }}
-                            />
-                            <div className="min-w-0 flex-1">
-                              <p className="text-xs font-medium leading-snug text-[#F4F1EB]">
-                                {opt.name}
-                              </p>
-                              <div className="mt-1 flex items-center justify-between gap-2">
-                                <span className="font-mono-tech text-[11px] text-[#C89B6E]">
-                                  {opt.priceDelta === 0
-                                    ? "Tiêu chuẩn"
-                                    : `+${formatVnd(opt.priceDelta)}`}
-                                </span>
-                                <span className="font-mono-tech text-[10px] text-[#9E9A91]">
-                                  {outOfStock ? "Hết hàng" : `Còn ${opt.stockQty}`}
+                        {/* Step 5 / Review Step: Full BOM Breakdown */}
+                        {step.isReviewStep ? (
+                          <div id="studio-bom-summary" className="space-y-3">
+                            <div className="space-y-2 rounded-xl border border-white/10 bg-[#0D0D0F] p-3.5 text-xs">
+                              <div className="flex items-center justify-between text-[#B1B1B8]">
+                                <span>Khung nền sản phẩm</span>
+                                <span className="tabular-price font-semibold text-[#F5F5F7]">
+                                  {formatVnd(effectivePricing.basePrice)}
                                 </span>
                               </div>
+                              {effectivePricing.bomItems.map((item) => (
+                                <div
+                                  key={item.componentCode}
+                                  className="flex items-start justify-between gap-3 border-t border-white/8 pt-2"
+                                >
+                                  <div className="min-w-0">
+                                    <p className="text-[11px] text-[#B1B1B8]">
+                                      {item.groupLabel.replace(/^\d+\.\s*/, "")}
+                                    </p>
+                                    <p className="font-medium text-[#F5F5F7]">
+                                      {item.componentName}
+                                    </p>
+                                  </div>
+                                  <span className="tabular-price shrink-0 font-semibold text-[#F5F5F7]">
+                                    {item.priceDelta === 0
+                                      ? "Tiêu chuẩn"
+                                      : `+${formatVnd(item.priceDelta)}`}
+                                  </span>
+                                </div>
+                              ))}
+                              {engravingText.trim() && (
+                                <div className="flex items-center justify-between border-t border-white/8 pt-2">
+                                  <span className="text-[#B1B1B8]">Nội dung khắc laser</span>
+                                  <span className="font-mono-tech font-semibold text-[#F5F5F7]">
+                                    &ldquo;{engravingText.trim()}&rdquo;
+                                  </span>
+                                </div>
+                              )}
                             </div>
-                          </button>
-                        );
-                      })}
-                    </div>
 
-                    {(isTextGroup ||
-                      (textCapableOption &&
-                        selectedCodes.some(
-                          (c) => c.toLowerCase() === textCapableOption.code.toLowerCase(),
-                        ))) && (
-                      <div className="mt-3 border-t border-white/10 pt-3">
-                        <label
-                          htmlFor={`engraving-${group.groupKey}`}
-                          className="font-mono-tech mb-1.5 block text-[11px] text-[#9E9A91]"
-                        >
-                          Nội dung khắc laser (tối đa 100 ký tự)
-                        </label>
-                        <input
-                          id={`engraving-${group.groupKey}`}
-                          type="text"
-                          maxLength={100}
-                          value={engravingText}
-                          onChange={(e) => handleEngravingChange(e.target.value, textCapableOption)}
-                          placeholder="Ví dụ: TRIS · 2026"
-                          className="w-full rounded-xl border border-white/15 bg-[#0A0A0C] px-3 py-2 text-xs text-[#F4F1EB] placeholder:text-[#9E9A91]/50 focus:border-[#D84A2E] focus:outline-none"
-                        />
+                            {catalog.productSlug === "gearvn-k75-pro" && (
+                              <div className="flex items-start gap-2 rounded-xl border border-white/10 bg-white/[0.04] p-3 text-xs leading-relaxed text-[#B1B1B8]">
+                                <Info className="mt-0.5 h-4 w-4 shrink-0 text-[#F05A3E]" />
+                                <p>
+                                  Bảng giá Studio 3D tính từ khung nền{" "}
+                                  <span className="tabular-price text-[#F5F5F7]">
+                                    {formatVnd(catalog.basePrice)}
+                                  </span>{" "}
+                                  cộng riêng từng linh kiện bạn chọn (vỏ hoàn thiện Studio, plate, 82 switch, keycap) để lắp thành bộ hoàn chỉnh — độc lập với giá bộ kit barebone đóng gói sẵn ở trang chi tiết.
+                                </p>
+                              </div>
+                            )}
+
+                            <Link
+                              href={bookingHref}
+                              prefetch={false}
+                              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-white/20 bg-[#0D0D0F] px-4 py-2 text-xs font-semibold text-[#F5F5F7] transition-colors hover:border-[#E3482B]"
+                            >
+                              <CalendarClock className="h-4 w-4 text-[#F05A3E]" />
+                              <span>Đặt lịch thử cấu hình này tại Showroom</span>
+                            </Link>
+                          </div>
+                        ) : (
+                          step.groupKeys.map((gk) => {
+                            const group = groupsByKey[gk];
+                            if (!group) return null;
+                            const isTextGroup =
+                              group.selectionType.toUpperCase() === "TEXT_INPUT";
+                            const textCapableOption = group.options.find((opt) =>
+                              Boolean(parsePbrJson(opt.pbrMaterialJson).supportsText),
+                            );
+
+                            return (
+                              <div key={group.id} className="space-y-2">
+                                {step.groupKeys.length > 1 && (
+                                  <div className="flex items-center justify-between">
+                                    <h3 className="text-xs font-semibold text-[#F5F5F7]">
+                                      {group.label.replace(/^\d+\.\s*/, "")}
+                                    </h3>
+                                    <span className="text-[11px] text-[#B1B1B8]">
+                                      {group.isRequired ? "Bắt buộc" : "Tùy chọn"}
+                                    </span>
+                                  </div>
+                                )}
+
+                                <div className="grid grid-cols-1 gap-2">
+                                  {group.options.map((opt) => {
+                                    const isSelected = selectedCodes.some(
+                                      (c) => c.toLowerCase() === opt.code.toLowerCase(),
+                                    );
+                                    const outOfStock = opt.stockQty <= 0;
+
+                                    return (
+                                      <button
+                                        key={opt.id}
+                                        type="button"
+                                        data-testid={`option-${opt.code}`}
+                                        disabled={outOfStock}
+                                        aria-pressed={isSelected}
+                                        onClick={() => handleSelectOption(group, opt)}
+                                        className={`flex min-h-[52px] items-center gap-3 rounded-xl border p-3 text-left transition-colors ${
+                                          isSelected
+                                            ? "border-[#E3482B] bg-[#E3482B]/14"
+                                            : "border-white/10 bg-[#0D0D0F]/75 hover:border-white/25"
+                                        } ${outOfStock ? "cursor-not-allowed opacity-45" : ""}`}
+                                      >
+                                        <span
+                                          className="relative flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-white/25"
+                                          style={{ backgroundColor: opt.swatchHex || "#232429" }}
+                                        >
+                                          {isSelected && (
+                                            <Check className="h-3.5 w-3.5 text-white drop-shadow" />
+                                          )}
+                                        </span>
+
+                                        <div className="min-w-0 flex-1">
+                                          <p className="text-xs font-semibold leading-snug text-[#F5F5F7]">
+                                            {opt.name}
+                                          </p>
+                                          <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px]">
+                                            <span
+                                              className={`tabular-price font-semibold ${
+                                                opt.priceDelta === 0
+                                                  ? "text-[#B1B1B8]"
+                                                  : "text-[#F05A3E]"
+                                              }`}
+                                            >
+                                              {opt.priceDelta === 0
+                                                ? "Tiêu chuẩn"
+                                                : `+${formatVnd(opt.priceDelta)}`}
+                                            </span>
+                                            <span className="font-mono-tech text-[#B1B1B8]">
+                                              {outOfStock ? "Hết hàng" : `Còn ${opt.stockQty}`}
+                                            </span>
+                                          </div>
+                                        </div>
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+
+                                {(isTextGroup ||
+                                  (textCapableOption &&
+                                    selectedCodes.some(
+                                      (c) =>
+                                        c.toLowerCase() ===
+                                        textCapableOption.code.toLowerCase(),
+                                    ))) && (
+                                  <div className="pt-2">
+                                    <label
+                                      htmlFor={`engraving-${group.groupKey}`}
+                                      className="mb-1.5 block text-xs text-[#B1B1B8]"
+                                    >
+                                      Nội dung khắc laser (tối đa 100 ký tự)
+                                    </label>
+                                    <input
+                                      id={`engraving-${group.groupKey}`}
+                                      type="text"
+                                      maxLength={100}
+                                      value={engravingText}
+                                      onChange={(e) =>
+                                        handleEngravingChange(
+                                          e.target.value,
+                                          textCapableOption,
+                                        )
+                                      }
+                                      placeholder="Ví dụ: GEARVN · 2026"
+                                      className="min-h-[42px] w-full rounded-xl border border-white/15 bg-[#0D0D0F] px-3 py-2 text-xs text-[#F5F5F7] placeholder:text-[#B1B1B8]/55 focus:border-[#E3482B] focus:outline-none"
+                                    />
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })
+                        )}
+
+                        {/* Step Navigation */}
+                        {idx < steps.length - 1 && (
+                          <div className="flex justify-end pt-1">
+                            <button
+                              type="button"
+                              onClick={() => setOpenStepIndex(idx + 1)}
+                              className="min-h-[38px] rounded-lg border border-white/15 bg-[#0D0D0F] px-3.5 py-1.5 text-xs font-semibold text-[#F5F5F7] hover:border-[#E3482B]"
+                            >
+                              Tiếp theo: Bước {idx + 2} →
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
                   </section>
@@ -1026,52 +1391,30 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
               })}
             </div>
 
-            {/* BOM & Summary Checkout Box */}
+            {/* PINNED DESKTOP SUMMARY & CTA FOOTER (Always visible inside right column) */}
             <div
-              id="studio-bom-summary"
-              className="rounded-2xl border border-white/15 bg-[#131317] p-5"
+              data-testid="studio-desktop-summary"
+              className="mt-4 rounded-2xl border border-white/12 bg-[#19191C] p-4 lg:mt-0 lg:rounded-none lg:border-0 lg:border-t lg:border-white/12 lg:bg-[#141417]"
             >
-              <div className="mb-3 flex items-center justify-between gap-2">
-                <h2 className="font-heading text-sm font-semibold text-[#F4F1EB]">
-                  Bảng kê cấu hình (BOM)
-                </h2>
-                <span className="font-mono-tech text-[11px] text-[#9E9A91]">
-                  {isPricingSyncing ? "Đang đối soát..." : `${effectivePricing.bomItems.length} hạng mục`}
-                </span>
-              </div>
-
-              <div className="max-h-52 space-y-2 overflow-y-auto border-y border-white/10 py-3 pr-1">
-                <div className="flex items-center justify-between text-xs text-[#9E9A91]">
-                  <span>Khung nền sản phẩm</span>
-                  <span className="font-mono-tech text-[#F4F1EB]">
-                    {formatVnd(effectivePricing.basePrice)}
-                  </span>
-                </div>
-                {effectivePricing.bomItems.map((item) => (
-                  <div
-                    key={item.componentCode}
-                    className="flex items-start justify-between gap-3 text-xs"
-                  >
-                    <span className="min-w-0 text-[#F4F1EB]/90">{item.componentName}</span>
-                    <span className="font-mono-tech shrink-0 text-[#C89B6E]">
-                      {item.priceDelta === 0 ? "0 ₫" : `+${formatVnd(item.priceDelta)}`}
-                    </span>
-                  </div>
-                ))}
-              </div>
-
-              <div className="mt-4 flex items-baseline justify-between gap-3">
+              <div className="flex items-baseline justify-between gap-2">
                 <div>
-                  <p className="font-mono-tech text-[11px] uppercase tracking-wider text-[#9E9A91]">
-                    Tổng giá Build hoàn chỉnh
+                  <p className="text-xs font-medium text-[#B1B1B8]">
+                    Tổng cấu hình ({effectivePricing.bomItems.length} linh kiện)
                   </p>
-                  <p className="font-mono-tech text-[11px] text-[#9E9A91]">
-                    Lắp ráp tối đa: {effectivePricing.maxBuildableQty} bộ
+                  <p className="mt-0.5 text-[11px] text-[#B1B1B8]">
+                    {isPricingSyncing
+                      ? "Đang đối soát giá…"
+                      : !effectivePricing.isValid
+                        ? "Cần sửa lỗi tương thích"
+                        : !effectivePricing.isInStock
+                          ? "Có linh kiện hết hàng"
+                          : `Hợp lệ · Lắp được tối đa ${effectivePricing.maxBuildableQty} bộ`}
                   </p>
                 </div>
                 <p
                   data-testid="studio-total-price"
-                  className="font-heading text-2xl font-bold text-[#F4F1EB]"
+                  aria-live="polite"
+                  className="tabular-price font-heading text-2xl font-bold text-[#F5F5F7]"
                 >
                   {formatVnd(effectivePricing.totalPrice)}
                 </p>
@@ -1079,89 +1422,104 @@ export function Studio3DClient({ slug }: Studio3DClientProps) {
 
               {statusNotice && (
                 <div
+                  role="status"
                   className={`mt-3 rounded-xl border px-3 py-2 text-xs ${
                     statusNotice.type === "success"
-                      ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-300"
+                      ? "border-emerald-400/35 bg-emerald-500/12 text-emerald-200"
                       : statusNotice.type === "error"
-                        ? "border-[#D84A2E]/60 bg-[#D84A2E]/15 text-[#F4F1EB]"
-                        : "border-white/15 bg-white/[0.04] text-[#9E9A91]"
+                        ? "border-[#E3482B]/60 bg-[#E3482B]/15 text-[#F5F5F7]"
+                        : "border-white/15 bg-white/5 text-[#B1B1B8]"
                   }`}
                 >
                   {statusNotice.text}
                 </div>
               )}
 
-              <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                <button
-                  type="button"
-                  data-testid="save-share-btn"
-                  disabled={
-                    isSaving || !effectivePricing.isValid || !effectivePricing.isInStock
-                  }
-                  onClick={() => void handleSaveAndShare()}
-                  className="rounded-xl border border-white/15 bg-white/[0.04] px-4 py-2.5 text-xs font-semibold text-[#F4F1EB] transition hover:border-white/30 hover:bg-white/[0.08] disabled:cursor-not-allowed disabled:opacity-45"
-                >
-                  {isSaving ? "Đang lưu..." : "Lưu & Chia sẻ Build"}
-                </button>
-
+              <div className="mt-3 space-y-2">
                 <button
                   type="button"
                   data-testid="add-build-cart-btn"
-                  disabled={
-                    isAddingCart || !effectivePricing.isValid || !effectivePricing.isInStock
-                  }
+                  disabled={!canPurchase}
                   onClick={() => void handleAddBuildToCart()}
-                  className="rounded-xl bg-[#D84A2E] px-4 py-2.5 text-xs font-semibold text-[#F4F1EB] transition hover:bg-[#EA5A3D] disabled:cursor-not-allowed disabled:opacity-45"
+                  className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#C7381E] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#AE2E17] disabled:cursor-not-allowed disabled:opacity-45"
                 >
-                  {isAddingCart ? "Đang thêm..." : "Thêm Build vào giỏ"}
+                  {isAddingCart ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Đang thêm cấu hình vào giỏ…</span>
+                    </>
+                  ) : (
+                    <>
+                      <ShoppingBag className="h-4 w-4" />
+                      <span>Thêm cấu hình vào giỏ</span>
+                    </>
+                  )}
                 </button>
-              </div>
 
-              <Link
-                href={bookingHref}
-                prefetch={false}
-                className="mt-2.5 flex w-full items-center justify-center rounded-xl border border-[#C89B6E]/40 bg-[#C89B6E]/10 px-4 py-2.5 text-xs font-semibold text-[#F4F1EB] transition hover:border-[#C89B6E] hover:bg-[#C89B6E]/20"
-              >
-                Đặt lịch trải nghiệm Build này tại Showroom
-              </Link>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    data-testid="save-share-btn"
+                    disabled={
+                      isSaving || !effectivePricing.isValid || !effectivePricing.isInStock
+                    }
+                    onClick={() => void handleSaveAndShare()}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-[#0D0D0F] px-3 py-2 text-xs font-semibold text-[#F5F5F7] transition-colors hover:border-white/35 disabled:opacity-45"
+                  >
+                    <Share2 className="h-3.5 w-3.5" />
+                    <span>{isSaving ? "Đang lưu…" : "Lưu & chia sẻ"}</span>
+                  </button>
+
+                  <Link
+                    href={bookingHref}
+                    prefetch={false}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-[#0D0D0F] px-3 py-2 text-xs font-semibold text-[#F5F5F7] transition-colors hover:border-[#E3482B]"
+                  >
+                    <CalendarClock className="h-3.5 w-3.5 text-[#F05A3E]" />
+                    <span>Đặt lịch thử</span>
+                  </Link>
+                </div>
+              </div>
             </div>
           </div>
         </div>
       </div>
 
-      {/* Mobile Sticky Build Total Bar (390x844+) */}
+      {/* MOBILE STICKY BOTTOM BAR WITH SAFE AREA */}
       <div
         data-testid="studio-mobile-sticky-bar"
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-white/15 bg-[#0A0A0C]/95 px-4 py-2.5 backdrop-blur-md lg:hidden"
+        className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-white/12 bg-[#0D0D0F]/96 px-4 pt-3 backdrop-blur-md lg:hidden"
       >
         <div className="mx-auto flex max-w-xl items-center justify-between gap-3">
-          <a href="#studio-bom-summary" className="min-w-0">
-            <p className="font-mono-tech text-[10px] uppercase tracking-wider text-[#9E9A91]">
-              Tổng build · Kit từ {formatVnd(catalog.basePrice)}
+          <button
+            type="button"
+            onClick={() => setOpenStepIndex(steps.length - 1)}
+            className="min-w-0 text-left"
+          >
+            <p className="text-[11px] text-[#B1B1B8]">
+              {!effectivePricing.isValid ? "Cấu hình chưa hợp lệ" : "Tổng cấu hình"}
             </p>
             <p
               data-testid="studio-mobile-total-price"
-              className="font-mono-tech text-base font-bold text-[#F4F1EB]"
+              className="tabular-price text-lg font-bold text-[#F5F5F7]"
             >
               {formatVnd(effectivePricing.totalPrice)}
             </p>
-          </a>
-          <div className="flex shrink-0 items-center gap-2">
-            <a
-              href="#studio-bom-summary"
-              className="rounded-full border border-white/15 bg-[#131317] px-3 py-2 text-[11px] font-medium text-[#F4F1EB]"
-            >
-              Xem BOM
-            </a>
-            <button
-              type="button"
-              disabled={isAddingCart || !effectivePricing.isValid || !effectivePricing.isInStock}
-              onClick={() => void handleAddBuildToCart()}
-              className="rounded-full bg-[#D84A2E] px-4 py-2 text-xs font-semibold text-[#F4F1EB] transition hover:bg-[#EA5A3D] disabled:opacity-45"
-            >
-              {isAddingCart ? "Đang thêm..." : "Thêm giỏ"}
-            </button>
-          </div>
+          </button>
+
+          <button
+            type="button"
+            disabled={!canPurchase}
+            onClick={() => void handleAddBuildToCart()}
+            className="inline-flex min-h-[46px] shrink-0 items-center justify-center gap-2 rounded-xl bg-[#C7381E] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#AE2E17] disabled:opacity-45"
+          >
+            {isAddingCart ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <ShoppingBag className="h-4 w-4" />
+            )}
+            <span>{isAddingCart ? "Đang thêm…" : "Thêm cấu hình vào giỏ"}</span>
+          </button>
         </div>
       </div>
     </div>

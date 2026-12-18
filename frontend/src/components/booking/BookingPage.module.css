@@ -1,0 +1,513 @@
+/* Scoped Booking UI styles closely matching approved booking.html demo.
+   Never leaks outside /booking or affects Header/Footer/other pages. */
+
+.page {
+  --bk-bg: #f7f6f3;
+  --bk-ink: #1a1917;
+  --bk-muted: #69655f;
+  --bk-line: #dedbd5;
+  --bk-accent: #bb4024;
+  --bk-accent-hover: #9f321b;
+  --bk-tint: #fff5ef;
+  --bk-card: #ffffff;
+  --bk-success: #186244;
+
+  min-height: calc(100vh - 64px);
+  background-color: var(--bk-bg);
+  color: var(--bk-ink);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.wrap {
+  width: min(1184px, 92%);
+  margin-inline: auto;
+  padding-bottom: 56px;
+}
+
+@media (min-width: 1450px) {
+  .wrap {
+    width: min(1240px, 89%);
+  }
+}
+
+/* Top Intro Row */
+.intro {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 20px;
+  padding: 28px 0 22px;
+}
+
+@media (min-width: 1450px) {
+  .intro {
+    padding: 36px 0 28px;
+  }
+}
+
+.introTitle {
+  font-family: var(--font-heading);
+  font-size: clamp(28px, 3.1vw, 42px);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  color: var(--bk-ink);
+}
+
+.introRight {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 18px;
+}
+
+.metaRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  font-size: 13px;
+  color: #554f48;
+}
+
+.metaItem {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.metaItemFree {
+  color: #216448;
+  font-weight: 500;
+}
+
+.metaDivider {
+  border-left: 1px solid #cecac4;
+  padding-left: 14px;
+}
+
+.lookupTrigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid #d5d0c8;
+  background: var(--bk-card);
+  color: var(--bk-ink);
+  font-size: 13px;
+  font-weight: 600;
+  transition: border-color 180ms ease, background-color 180ms ease, color 180ms ease;
+}
+
+.lookupTrigger:hover {
+  border-color: var(--bk-accent);
+  color: var(--bk-accent);
+}
+
+.lookupTriggerActive {
+  border-color: var(--bk-accent);
+  background: var(--bk-tint);
+  color: var(--bk-accent);
+}
+
+/* Main 2-column Layout */
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 356px;
+  gap: clamp(28px, 4vw, 56px);
+  align-items: start;
+}
+
+@media (min-width: 1450px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr) 370px;
+  }
+}
+
+@media (max-width: 1100px) {
+  .layout {
+    grid-template-columns: minmax(0, 1fr) 310px;
+    gap: 24px;
+  }
+}
+
+@media (max-width: 920px) {
+  .layout {
+    display: block;
+  }
+  .wrap {
+    width: min(740px, 92%);
+    padding-bottom: 112px;
+  }
+}
+
+/* Horizontal Stepper */
+.stepsDesktop {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 20px;
+  margin-bottom: 24px;
+  border-bottom: 1px solid var(--bk-line);
+}
+
+.stepBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: #706d69;
+  transition: color 160ms ease;
+}
+
+.stepBtnActive {
+  color: var(--bk-accent);
+}
+
+.stepBtnDone:hover {
+  color: var(--bk-accent);
+}
+
+.stepCircle {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  font-family: var(--font-heading);
+  font-size: 13px;
+  font-weight: 600;
+  background: #e8e6e1;
+  color: #706d69;
+}
+
+.stepCircleActive {
+  background: var(--bk-accent);
+  color: #ffffff;
+}
+
+.stepCircleDone {
+  background: #f9e1d7;
+  color: var(--bk-accent);
+}
+
+.stepConnector {
+  height: 1px;
+  flex: 1;
+  background: #d6d3ce;
+}
+
+.stepConnectorPass {
+  background: #d26b4d;
+}
+
+.stepsMobile {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #a43a20;
+  padding-bottom: 14px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--bk-line);
+}
+
+.progressBars {
+  display: flex;
+  gap: 4px;
+}
+
+.progressBarSegment {
+  display: block;
+  height: 4px;
+  width: 22px;
+  border-radius: 999px;
+  background: #ddd8d2;
+}
+
+.progressBarFilled {
+  background: var(--bk-accent);
+}
+
+/* Choice Cards (Showroom, Station, Gear, Date, Slot) */
+.choiceCard {
+  position: relative;
+  min-width: 0;
+  border: 1px solid var(--bk-line);
+  border-radius: 15px;
+  overflow: hidden;
+  background: var(--bk-card);
+  text-align: left;
+  transition: border-color 180ms ease, background-color 180ms ease, box-shadow 180ms ease;
+}
+
+.choiceCard:not(:disabled):hover {
+  border-color: #c47d68;
+  box-shadow: 0 3px 12px rgba(57, 35, 22, 0.05);
+}
+
+.choiceCardSelected {
+  border-color: var(--bk-accent);
+  box-shadow: inset 0 0 0 0.6px var(--bk-accent);
+  background: var(--bk-tint);
+}
+
+.choiceCardDisabled {
+  background: #ebe9e5;
+  color: #858079;
+  cursor: not-allowed;
+}
+
+/* Showroom Card with Architectural Line-art */
+.cityCard {
+  padding: 18px 18px 19px;
+  min-height: 148px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  isolation: isolate;
+}
+
+@media (min-width: 1450px) {
+  .cityCard {
+    min-height: 156px;
+  }
+}
+
+.landmarkArt {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: 40%;
+  height: auto;
+  color: #afa99f;
+  opacity: 0.63;
+  z-index: -1;
+  pointer-events: none;
+  mask-image: linear-gradient(to right, transparent, #000 38%);
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 38%);
+  transition: color 200ms ease, opacity 200ms ease;
+}
+
+.choiceCardSelected .landmarkArt {
+  color: #d77653;
+  opacity: 0.7;
+}
+
+/* Selection Tick Indicator */
+.tickCircle {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid #d5d0c8;
+  background: #ffffff;
+  color: #ffffff;
+  flex: none;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.tickCircleSelected {
+  background: var(--bk-accent);
+  border-color: var(--bk-accent);
+}
+
+.tickSquare {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: 1px solid #d5d0c8;
+  background: #ffffff;
+  color: #ffffff;
+  flex: none;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.tickSquareSelected {
+  background: var(--bk-accent);
+  border-color: var(--bk-accent);
+}
+
+/* Ticket Summary Card (Right Column Sticky) */
+.ticket {
+  position: sticky;
+  top: 84px;
+  background: var(--bk-card);
+  border-radius: 18px;
+  border: 1px solid #e1ddd6;
+  box-shadow: 0 8px 25px rgba(49, 37, 22, 0.05), 0 2px 4px rgba(49, 37, 22, 0.02);
+  overflow: hidden;
+}
+
+.ticketPhoto {
+  position: relative;
+  height: 132px;
+  display: flex;
+  align-items: flex-end;
+  padding: 18px 22px;
+  background-size: cover;
+  background-position: center 40%;
+  color: #ffffff;
+}
+
+@media (min-width: 1450px) {
+  .ticketPhoto {
+    height: 146px;
+  }
+}
+
+.ticketTear {
+  border-top: 1px dashed #d5cfc7;
+  margin: 0 22px;
+  position: relative;
+}
+
+.ticketTear::before,
+.ticketTear::after {
+  content: "";
+  position: absolute;
+  top: -10px;
+  width: 18px;
+  height: 18px;
+  border-radius: 999px;
+  border: 1px solid #e1ddd6;
+  background: var(--bk-bg);
+}
+
+.ticketTear::before {
+  left: -32px;
+}
+
+.ticketTear::after {
+  right: -32px;
+}
+
+.primaryAction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  background: var(--bk-accent);
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 600;
+  transition: background-color 160ms ease, opacity 160ms ease;
+}
+
+.primaryAction:hover:not(:disabled) {
+  background: var(--bk-accent-hover);
+}
+
+.primaryAction:disabled {
+  background: #d9d5ce;
+  color: #6a655f;
+  cursor: not-allowed;
+}
+
+/* Mobile Sticky Bottom Bar */
+.mobileBar {
+  display: none;
+}
+
+@media (max-width: 920px) {
+  .ticketDesktopWrap {
+    display: none;
+  }
+  .ticketDesktopWrapExpanded {
+    display: block;
+    margin-top: 20px;
+  }
+  .ticketDesktopWrapExpanded .ticket {
+    position: relative;
+    top: auto;
+  }
+  .ticketDesktopWrapExpanded .ticketPhoto {
+    height: 96px;
+  }
+  .mobileBar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    position: fixed;
+    bottom: 0;
+    left: 0;
+    right: 0;
+    z-index: 35;
+    padding: 10px 16px calc(10px + env(safe-area-inset-bottom));
+    background: #ffffff;
+    border-top: 1px solid var(--bk-line);
+    box-shadow: 0 -6px 20px rgba(29, 16, 8, 0.08);
+  }
+}
+
+@media (max-width: 680px) {
+  .wrap {
+    width: calc(100% - 32px);
+    padding-bottom: 112px;
+  }
+  .intro {
+    padding: 18px 0 14px;
+    gap: 10px;
+  }
+  .stepsDesktop {
+    display: none;
+  }
+  .stepsMobile {
+    display: flex;
+  }
+  .metaHideMobile {
+    display: none;
+  }
+  .cityCard {
+    padding: 12px;
+    min-height: 142px;
+  }
+  .landmarkArt {
+    width: 44%;
+    max-height: 48px;
+    opacity: 0.45;
+  }
+}
+
+@media (max-width: 370px) {
+  .wrap {
+    width: calc(100% - 24px);
+  }
+  .introTitle {
+    font-size: 25px;
+  }
+  .cityCard {
+    padding: 10px;
+    min-height: 150px;
+  }
+  .progressBarSegment {
+    width: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .choiceCard,
+  .lookupTrigger,
+  .primaryAction,
+  .stepBtn,
+  .landmarkArt {
+    transition: none;
+  }
+}

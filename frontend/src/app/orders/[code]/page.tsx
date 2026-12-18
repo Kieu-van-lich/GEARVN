@@ -10,7 +10,7 @@ export default async function OrderTrackingPage({
   return (
     <Suspense
       fallback={
-        <div className="py-20 text-center text-sm text-[#9E9A91]">
+        <div className="min-h-screen bg-[#F6F5F2] py-20 text-center text-sm text-[#595962]">
           Đang tải thông tin đơn hàng…
         </div>
       }

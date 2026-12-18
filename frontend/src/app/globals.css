@@ -1,106 +1,185 @@
 @import "tailwindcss";
 
 /* ==========================================================================
-   GEARVN — EDITORIAL DARK LUXURY DESIGN SYSTEM TOKENS
-   Synced with Headphone/css/tokens.css & demo/demo.css
+   GEARVN ATELIER — PREMIUM INDUSTRIAL MINIMALISM DESIGN SYSTEM
+   Role-based light/dark surfaces + WCAG 2.2 AA contrast tokens.
+   Legacy tokens preserved below so /admin/* continues rendering cleanly.
    ========================================================================== */
 
 :root {
-  --primary-color: #151519;        /* Deep Anodized Obsidian */
-  --secondary-color: #EFECE6;      /* Warm Travertine Alabaster */
-  --accent-color: #D84A2E;         /* Signal Vermilion Atelier */
-  --accent-hover: #EA5A3D;
-  --accent-glow: rgba(216, 74, 46, 0.24);
-  --tech-emphasis-color: #E46045;
+  /* Role-based Dark Surfaces (Hero, Studio 3D, Dark Editorial Bands) */
+  --bg-dark: #0D0D0F;
+  --surface-dark: #19191C;
+  --surface-dark-elevated: #222227;
+  --text-on-dark: #F5F5F7;
+  --text-muted-dark: #B1B1B8;
+  --border-dark: rgba(245, 245, 247, 0.12);
+  --border-dark-strong: rgba(245, 245, 247, 0.24);
 
-  --background-color: #0A0A0C;     /* Nocturnal Studio Carbon */
-  --surface-color: #131317;        /* Matte Architectural Slate */
-  --surface-elevated: #1B1B21;
-  --surface-light: #F5F2EC;        /* Light editorial contrast surface */
-  --surface-light-card: #EAE5DC;
+  /* Role-based Warm Light Surfaces (Catalog, Detail, Cart, Checkout, Account, Booking) */
+  --bg-light: #F6F5F2;
+  --surface-light: #FFFFFF;
+  --surface-light-subtle: #ECEAE4;
+  --text-on-light: #171719;
+  --text-muted-light: #595962;
+  --border-light: rgba(23, 23, 25, 0.12);
+  --border-light-strong: rgba(23, 23, 25, 0.26);
 
-  --text-color: #F4F1EB;           /* Warm Chalk */
-  --muted-color: #9E9A91;          /* Warm Titanium Grey */
-  --text-on-light: #121215;        /* Ink on Alabaster */
-  --muted-on-light: #57544E;
+  /* Brand Vermilion & WCAG 2.2 AA Accessible Variants */
+  --brand-accent: #E3482B;          /* Accent borders, active indicators, large display */
+  --brand-cta: #C7381E;             /* 5.23:1 contrast with #FFFFFF text (WCAG AA >= 4.5:1) */
+  --brand-cta-hover: #AE2E17;       /* 6.38:1 contrast with #FFFFFF text */
+  --brand-accent-on-dark: #F05A3E;  /* 5.16:1 contrast on #19191C */
+  --brand-accent-on-light: #C7381E; /* 4.82:1 contrast on #F6F5F2 */
 
-  --border-subtle: rgba(244, 241, 235, 0.11);
-  --border-strong: rgba(244, 241, 235, 0.24);
-  --border-on-light: rgba(18, 18, 21, 0.12);
-  --border-on-light-strong: rgba(18, 18, 21, 0.28);
+  /* Semantic Status Tokens */
+  --status-success-dark: #34D399;
+  --status-success-light: #0F6E4A;
+  --status-warning-light: #9A5B00;
+  --status-danger-light: #B91C1C;
 
-  --active-variant-accent: #D84A2E;
-  --active-variant-glow: rgba(216, 74, 46, 0.18);
-
+  /* Layout & Motion */
   --container-max: 1440px;
-  --gutter: clamp(1.25rem, 4vw, 3.5rem);
-  --ease-editorial: cubic-bezier(0.19, 1, 0.22, 1);
+  --gutter: clamp(1rem, 3.2vw, 2.5rem);
+  --ease-atelier: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Legacy aliases retained for /admin/* stability */
+  --primary-color: #19191C;
+  --secondary-color: #F6F5F2;
+  --accent-color: #E3482B;
+  --accent-hover: #C7381E;
+  --accent-glow: rgba(227, 72, 43, 0.18);
+  --tech-emphasis-color: #F05A3E;
+  --background-color: #0D0D0F;
+  --surface-color: #19191C;
+  --surface-elevated: #222227;
+  --surface-light-card: #ECEAE4;
+  --text-color: #F5F5F7;
+  --muted-color: #B1B1B8;
+  --muted-on-light: #595962;
+  --border-subtle: rgba(245, 245, 247, 0.12);
+  --border-strong: rgba(245, 245, 247, 0.24);
+  --border-on-light: rgba(23, 23, 25, 0.12);
+  --border-on-light-strong: rgba(23, 23, 25, 0.26);
 }
 
 @theme inline {
-  --color-obsidian: #0A0A0C;
-  --color-slate-surface: #131317;
-  --color-slate-elevated: #1B1B21;
-  --color-alabaster: #F5F2EC;
-  --color-alabaster-card: #EAE5DC;
-  --color-chalk: #F4F1EB;
-  --color-titanium: #9E9A91;
-  --color-vermilion: #D84A2E;
-  --color-vermilion-hover: #EA5A3D;
-  --color-ink: #121215;
+  --color-obsidian: #0D0D0F;
+  --color-slate-surface: #19191C;
+  --color-slate-elevated: #222227;
+  --color-alabaster: #F6F5F2;
+  --color-alabaster-card: #FFFFFF;
+  --color-chalk: #F5F5F7;
+  --color-titanium: #B1B1B8;
+  --color-vermilion: #E3482B;
+  --color-vermilion-cta: #C7381E;
+  --color-vermilion-hover: #AE2E17;
+  --color-ink: #171719;
+  --color-ink-muted: #595962;
 
-  --font-heading: var(--font-space-grotesk), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-body: var(--font-plus-jakarta), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-editorial: var(--font-eb-garamond), Georgia, "Times New Roman", serif;
+  --font-heading: var(--font-space-grotesk), var(--font-be-vietnam-pro), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-body: var(--font-be-vietnam-pro), -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: var(--font-jetbrains-mono), ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 
 html {
   scroll-behavior: smooth;
-  overflow-x: hidden;
-  background-color: var(--background-color);
-  color: var(--text-color);
+  overflow-x: clip;
+  background-color: var(--bg-dark);
+  color: var(--text-on-dark);
 }
 
 body {
-  background-color: var(--background-color);
-  color: var(--text-color);
+  background-color: var(--bg-dark);
+  color: var(--text-on-dark);
   font-family: var(--font-body);
-  overflow-x: hidden;
+  font-size: 16px;
+  line-height: 1.6;
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
 
 h1, h2, h3, h4, .font-heading {
   font-family: var(--font-heading);
-}
-
-.font-editorial {
-  font-family: var(--font-editorial);
+  text-wrap: balance;
 }
 
 .font-mono-tech {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
-.editorial-grid-bg {
-  background-image:
-    linear-gradient(to right, rgba(244, 241, 235, 0.03) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(244, 241, 235, 0.03) 1px, transparent 1px);
-  background-size: 64px 64px;
+.tabular-price {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
 
+/* Type scale clamps per Prompt.md Section 2 */
+.type-hero {
+  font-size: clamp(2.25rem, 1.35rem + 3.4vw, 4.75rem); /* 36px mobile -> 76px desktop */
+  line-height: 1.06;
+  letter-spacing: -0.025em;
+  font-weight: 700;
+}
+
+.type-section {
+  font-size: clamp(1.625rem, 1.15rem + 1.65vw, 2.75rem); /* 26px mobile -> 44px desktop */
+  line-height: 1.14;
+  letter-spacing: -0.02em;
+  font-weight: 700;
+}
+
+.type-price-primary {
+  font-size: clamp(1.75rem, 1.5rem + 0.7vw, 2.25rem); /* 28px -> 36px */
+  line-height: 1.15;
+  font-weight: 700;
+}
+
+/* Accessible focus rings */
+:focus-visible {
+  outline: 2px solid #E3482B;
+  outline-offset: 2px;
+}
+
+/* Safe area helper for fixed mobile action bars */
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+/* Container helper */
+.atelier-container {
+  width: 100%;
+  max-width: 1440px;
+  margin-inline: auto;
+  padding-inline: clamp(1rem, 3.2vw, 2.5rem);
+}
+
+/* Scrollbar styling */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: #0A0A0C;
+  background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #2B2B33;
+  background: rgba(128, 128, 138, 0.35);
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #D84A2E;
+  background: #C7381E;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

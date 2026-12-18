@@ -1,10 +1,12 @@
 "use client";
 
-import { Loader2, Sparkles } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useColdStartStore } from "@/stores/cold-start-store";
+import { useCartStore } from "@/stores/cart-store";
 
 export function ColdStartBanner() {
   const isWakingUp = useColdStartStore((s) => s.isWakingUp);
+  const pendingCartMessage = useCartStore((s) => s.pendingMessage);
 
   if (!isWakingUp) {
     return null;
@@ -14,17 +16,17 @@ export function ColdStartBanner() {
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-4 right-4 z-50 max-w-sm rounded-xl border border-[#D84A2E]/40 bg-[#131317]/95 px-4 py-3 text-sm text-[#F4F1EB] shadow-2xl backdrop-blur-md"
+      data-testid="slow-network-status"
+      className="fixed bottom-4 right-4 z-50 max-w-sm rounded-2xl border border-[#171719]/15 bg-white px-4 py-3.5 text-sm text-[#171719] shadow-xl"
     >
       <div className="flex items-start gap-3">
-        <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-[#D84A2E]" />
-        <div className="space-y-1">
-          <p className="flex items-center gap-1.5 font-medium text-[#F4F1EB]">
-            <span>Đang đánh thức máy chủ GEARVN</span>
-            <Sparkles className="h-3.5 w-3.5 text-[#D84A2E]" />
+        <Loader2 className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-[#C7381E]" />
+        <div className="space-y-0.5">
+          <p className="font-semibold text-[#171719]">
+            {pendingCartMessage || "Đang đồng bộ dữ liệu cửa hàng…"}
           </p>
-          <p className="text-xs leading-relaxed text-[#9E9A91]">
-            Hệ thống Render đang khởi động từ chế độ nghỉ (15–30s cho lần truy cập đầu tiên). Vui lòng đợi trong giây lát…
+          <p className="text-xs leading-relaxed text-[#595962]">
+            Phản hồi đang chậm hơn bình thường. Vui lòng giữ nguyên trang trong giây lát, hệ thống đang xử lý yêu cầu của bạn.
           </p>
         </div>
       </div>

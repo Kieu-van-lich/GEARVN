@@ -19,9 +19,14 @@ export function AppProviders({ children }: { children: ReactNode }) {
   }, []);
 
   const shell = (
-    <div className="flex min-h-screen flex-col overflow-x-clip bg-[#0A0A0C] text-[#F4F1EB]">
+    <div
+      id="atelier-app-shell"
+      className="flex min-h-screen flex-col overflow-x-clip bg-[#0D0D0F] text-[#F5F5F7]"
+    >
       <Header />
-      <main className="flex-1">{children}</main>
+      <main id="main-content" className="flex-1">
+        {children}
+      </main>
       <Footer />
       <CartDrawer />
       <AuthModal />

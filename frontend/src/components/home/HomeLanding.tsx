@@ -6,21 +6,27 @@ import Link from "next/link";
 import {
   ArrowRight,
   CalendarClock,
+  Check,
+  Clock,
+  Cpu,
+  MapPin,
+  ShieldCheck,
   Sliders,
   Sparkles,
-  Check,
-  MapPin,
-  Cpu,
+  Truck,
 } from "lucide-react";
 import { apiFetch } from "@/lib/api-client";
 import { formatVnd } from "@/lib/format";
-import type { PagedResult, ProductSummaryDto } from "@/lib/types";
+import { isKitProduct, resolveVariantMediaByCode } from "@/lib/variant-media";
+import type { CategoryDto, PagedResult, ProductSummaryDto } from "@/lib/types";
 import type { ShowcaseVariantOption } from "@/components/home/HeroShowcase3D";
 import { AiGearAdvisorModal } from "@/components/products/AiGearAdvisorModal";
+import { ProductCard } from "@/components/ui/ProductCard";
+import { useCartStore } from "@/stores/cart-store";
+import heroStyles from "./HeroOriginal.module.css";
 
 const HeroShowcase3D = dynamic(
-  () =>
-    import("@/components/home/HeroShowcase3D").then((m) => m.HeroShowcase3D),
+  () => import("@/components/home/HeroShowcase3D").then((m) => m.HeroShowcase3D),
   {
     ssr: false,
     loading: () => (
@@ -39,11 +45,10 @@ interface FlagshipSpec {
   kicker: string;
   heroHeadline: string;
   heroSubline: string;
+  defaultDesc: string;
   defaultName: string;
   defaultPrice: number;
   modelType: "KEYBOARD_75" | "HEADPHONE_ARC" | "MOUSE_PRO";
-  highlights: string;
-  fallbackImage: string;
   defaultVariants: ShowcaseVariantOption[];
 }
 
@@ -54,11 +59,11 @@ const FLAGSHIPS: FlagshipSpec[] = [
     kicker: "Bàn phím cơ CNC Custom 75%",
     heroHeadline: "Phối chiếc K-75 của bạn",
     heroSubline: "Chọn vỏ CNC, đổi switch và nghe thử âm gõ.",
+    defaultDesc:
+      "Kit bàn phím cơ 75% phay CNC nhôm 6063 nguyên khối, tạ đồng PVD, Gasket Mount và hot-swap 5-pin.",
     defaultName: "GEARVN K-75 CNC Custom",
     defaultPrice: 1_072_500,
     modelType: "KEYBOARD_75",
-    highlights: "Layout 75% · Hot-swap 5-pin · Gasket Mount",
-    fallbackImage: "/images/products/gearvn-k75-pro/01-obsidian.webp",
     defaultVariants: [
       {
         code: "k75-obsidian",
@@ -67,16 +72,16 @@ const FLAGSHIPS: FlagshipSpec[] = [
         accentHex: "#B8251E",
       },
       {
-        code: "k75-titanium",
-        name: "Raw Titanium Silver",
-        primaryHex: "#B4B4AE",
-        accentHex: "#C89B6E",
-      },
-      {
         code: "k75-ewhite",
         name: "Alabaster E-White",
         primaryHex: "#EAE6DD",
         accentHex: "#22242A",
+      },
+      {
+        code: "k75-titanium",
+        name: "Raw Titanium Silver",
+        primaryHex: "#B4B4AE",
+        accentHex: "#C89B6E",
       },
     ],
   },
@@ -86,11 +91,11 @@ const FLAGSHIPS: FlagshipSpec[] = [
     kicker: "Tai nghe kiểm âm Titanium Open-back",
     heroHeadline: "Chế tác ARC-01 Titanium",
     heroSubline: "Hoàn thiện khung Ti-6Al-4V, vòng dẫn âm & đệm da cừu Ý.",
+    defaultDesc:
+      "Tai nghe kiểm âm không gian mở phay từ Titanium Grade-5, màng loa Beryllium 50mm và đệm da cừu Ý.",
     defaultName: "GEARVN ARC-01 Titanium",
     defaultPrice: 2_190_000,
     modelType: "HEADPHONE_ARC",
-    highlights: "Open-back · Driver Beryllium 50mm · 365 g",
-    fallbackImage: "/images/products/gearvn-arc-01/01-profile.webp",
     defaultVariants: [
       {
         code: "obsidian-vermilion",
@@ -118,11 +123,11 @@ const FLAGSHIPS: FlagshipSpec[] = [
     kicker: "Chuột Esports siêu nhẹ 8000Hz",
     heroHeadline: "Cân chỉnh M1 Pro 8K",
     heroSubline: "Chọn lớp phủ vỏ, con lăn TTC Gold & feet kính.",
+    defaultDesc:
+      "Chuột không dây siêu nhẹ 49g, cảm biến PAW3950, switch quang học Omron và receiver 8.000 Hz.",
     defaultName: "GEARVN M1 Pro 8K",
     defaultPrice: 672_500,
     modelType: "MOUSE_PRO",
-    highlights: "49 g · Polling Rate 8.000 Hz · PAW3950",
-    fallbackImage: "/images/products/gearvn-m1-pro/01-carbon.webp",
     defaultVariants: [
       {
         code: "m1-carbon",
@@ -146,65 +151,104 @@ const FLAGSHIPS: FlagshipSpec[] = [
   },
 ];
 
-const CRAFT_GALLERY = [
+const CATEGORY_VISUALS: Record<string, { image: string; subtitle: string }> = {
+  "ban-phim-co": {
+    image: "/images/products/gearvn-k75-pro/01-obsidian.webp",
+    subtitle: "CNC 6063 · Gasket & Hall Effect",
+  },
+  "chuot-gaming": {
+    image: "/images/products/gearvn-m1-pro/01-carbon.webp",
+    subtitle: "Siêu nhẹ 49g · PAW3950 8K",
+  },
+  "tai-nghe": {
+    image: "/images/products/gearvn-arc-01/01-profile.webp",
+    subtitle: "Open-back Titanium & Planar",
+  },
+  "lot-chuot": {
+    image: "/images/products/gearvn-pad-obsidian/01-travertine.webp",
+    subtitle: "Poron XSoft & Kính Speed",
+  },
+  "gia-do-laptop": {
+    image: "/images/products/gearvn-stand-cnc/01-six-level.webp",
+    subtitle: "Nhôm CNC 6 góc & Gấp gọn",
+  },
+};
+
+const MATERIAL_STORIES = [
   {
-    title: "Kiến trúc buồng âm & Khung CNC",
-    caption: "Phay chính xác 5 trục, dung sai ±0.02mm trên nhôm 6063 & Titanium Grade-5.",
-    img: "/images/products/gearvn-arc-01/02-material.webp",
+    eyebrow: "Nhôm hàng không 6063",
+    title: "Phay CNC 5 trục, cấu trúc Gasket silicone kép",
+    body: "Thân vỏ K-75 và K-65 được gia công nguyên khối kết hợp tạ đáy đồng PVD, giữ tiếng gõ gọn, không rỗng và dễ tháo lắp bảo dưỡng.",
+    image: "/images/products/gearvn-k75-pro/06-exploded-slate.webp",
+    alt: "Cấu trúc tách lớp Gasket Mount của bàn phím K-75 CNC trên đá phiến",
   },
   {
-    title: "Bề mặt Anodized & PVD đa lớp",
-    caption: "Tùy biến sắc độ Obsidian, Raw Titanium, Cobalt hoặc E-White trực tiếp trong Studio 3D.",
-    img: "/images/products/gearvn-k75-pro/06-exploded-slate.webp",
-  },
-  {
-    title: "Lắp ráp mô-đun bảo dưỡng trọn đời",
-    caption: "Mọi switch, gasket, pad da và dây balanced đều chuẩn hóa để thay thế nhanh.",
-    img: "/images/products/gearvn-m1-pro/06-components-flatlay.webp",
-  },
-  {
-    title: "Trải nghiệm 1:1 tại Showroom Atelier",
-    caption: "Phòng acoustic riêng và bàn switch tester tại Quận 1 (TP.HCM) & Hoàn Kiếm (Hà Nội).",
-    img: "/images/products/gearvn-arc-studio/05-lifestyle.webp",
+    eyebrow: "Titanium Grade-5 & Beryllium",
+    title: "Buồng âm mở lắp ráp mô-đun bảo dưỡng trọn đời",
+    body: "ARC-01 sử dụng khung Ti-6Al-4V cứng nhẹ, màng loa Beryllium 50mm và đệm da cừu Ý hít nam châm có thể thay mới trong vài giây.",
+    image: "/images/products/gearvn-arc-01/02-material.webp",
+    alt: "Cận cảnh khung Titanium Grade-5 và đệm tai da cừu trên ARC-01",
   },
 ];
 
 export function HomeLanding() {
-  const [liveProducts, setLiveProducts] = useState<Record<string, ProductSummaryDto>>({});
+  const addItem = useCartStore((s) => s.addItem);
+
+  const [categories, setCategories] = useState<CategoryDto[]>([]);
+  const [liveProducts, setLiveProducts] = useState<ProductSummaryDto[]>([]);
   const [activeSlug, setActiveSlug] = useState<string>("gearvn-k75-pro");
   const [variantCode, setVariantCode] = useState<string>("k75-obsidian");
+  const [heroWebglActive, setHeroWebglActive] = useState(true);
   const [isAiModalOpen, setIsAiModalOpen] = useState(false);
 
   useEffect(() => {
     let active = true;
-    async function loadLiveFlagships() {
+    async function loadHomeData() {
       try {
-        const res = await apiFetch<PagedResult<ProductSummaryDto>>(
-          "/api/products?customizable3d=true&pageSize=6",
-          { trackColdStart: false, skipAuth: true },
-        );
-        if (!active || !res?.items) return;
-        const mapped: Record<string, ProductSummaryDto> = {};
-        for (const item of res.items) {
-          mapped[item.slug] = item;
-        }
-        setLiveProducts(mapped);
+        const [cats, prods] = await Promise.all([
+          apiFetch<CategoryDto[]>("/api/categories", {
+            trackColdStart: false,
+            skipAuth: true,
+          }).catch(() => []),
+          apiFetch<PagedResult<ProductSummaryDto>>("/api/products?pageSize=12", {
+            trackColdStart: false,
+            skipAuth: true,
+          }).catch(() => null),
+        ]);
+
+        if (!active) return;
+        if (Array.isArray(cats) && cats.length > 0) setCategories(cats);
+        if (prods?.items && prods.items.length > 0) setLiveProducts(prods.items);
       } catch {
-        // Fallback smoothly to static showcase data when Backend is offline
+        // Fallback smoothly to defaults when API is unreachable
       }
     }
-    void loadLiveFlagships();
+    void loadHomeData();
     return () => {
       active = false;
     };
   }, []);
 
+  const productsBySlug = useMemo(() => {
+    const map: Record<string, ProductSummaryDto> = {};
+    for (const p of liveProducts) map[p.slug] = p;
+    return map;
+  }, [liveProducts]);
+
+  // Only show flagship tabs whose models exist when live data has loaded
+  const availableFlagships = useMemo(() => {
+    if (liveProducts.length === 0) return FLAGSHIPS;
+    const filtered = FLAGSHIPS.filter((f) => Boolean(productsBySlug[f.slug]));
+    return filtered.length > 0 ? filtered : FLAGSHIPS;
+  }, [liveProducts.length, productsBySlug]);
+
   const currentSpec = useMemo(
-    () => FLAGSHIPS.find((f) => f.slug === activeSlug) ?? FLAGSHIPS[0],
-    [activeSlug],
+    () =>
+      availableFlagships.find((f) => f.slug === activeSlug) ?? availableFlagships[0],
+    [availableFlagships, activeSlug],
   );
 
-  const liveData = liveProducts[currentSpec.slug];
+  const liveData = productsBySlug[currentSpec.slug];
 
   const availableVariants: ShowcaseVariantOption[] = useMemo(() => {
     if (liveData?.variants && liveData.variants.length > 0) {
@@ -212,7 +256,7 @@ export function HomeLanding() {
         code: v.variantCode,
         name: v.name,
         primaryHex: v.swatchPrimary ?? "#2B2B30",
-        accentHex: v.swatchAccent ?? "#D84A2E",
+        accentHex: v.swatchAccent ?? "#E3482B",
       }));
     }
     return currentSpec.defaultVariants;
@@ -224,43 +268,147 @@ export function HomeLanding() {
     [availableVariants, variantCode],
   );
 
+  const heroMedia = useMemo(
+    () =>
+      resolveVariantMediaByCode(
+        currentSpec.slug,
+        activeVariant.code,
+        liveData?.primaryImageUrl,
+        activeVariant.name,
+      ),
+    [currentSpec.slug, activeVariant.code, activeVariant.name, liveData?.primaryImageUrl],
+  );
+
   const handleSelectModel = (slug: string) => {
     setActiveSlug(slug);
-    const live = liveProducts[slug];
-    const spec = FLAGSHIPS.find((f) => f.slug === slug) ?? FLAGSHIPS[0];
+    const live = productsBySlug[slug];
+    const spec = availableFlagships.find((f) => f.slug === slug) ?? availableFlagships[0];
     const firstCode = live?.variants?.[0]?.variantCode ?? spec.defaultVariants[0].code;
     setVariantCode(firstCode);
   };
 
+  const activeLiveVariant = liveData?.variants?.find(
+    (v) => v.variantCode === activeVariant.code,
+  );
   const displayName = liveData?.name ?? currentSpec.defaultName;
   const displayPrice =
-    liveData?.variants?.find((v) => v.variantCode === activeVariant.code)?.effectivePrice ??
-    liveData?.basePrice ??
-    currentSpec.defaultPrice;
+    activeLiveVariant?.effectivePrice ?? liveData?.basePrice ?? currentSpec.defaultPrice;
+  const displayDesc = liveData?.shortDesc ?? currentSpec.defaultDesc;
+  const currentIsKit = isKitProduct(currentSpec.slug, displayDesc);
+  const isOutOfStock =
+    activeLiveVariant !== undefined && activeLiveVariant.stockQty <= 0;
+
+  const featuredProducts = useMemo(() => {
+    if (liveProducts.length > 0) {
+      const preferredOrder = [
+        "gearvn-k75-pro",
+        "gearvn-arc-01",
+        "gearvn-m1-pro",
+        "gearvn-k65-he",
+      ];
+      const picked: ProductSummaryDto[] = [];
+      for (const s of preferredOrder) {
+        if (productsBySlug[s]) picked.push(productsBySlug[s]);
+      }
+      if (picked.length < 4) {
+        for (const p of liveProducts) {
+          if (!picked.some((x) => x.slug === p.slug)) picked.push(p);
+          if (picked.length >= 4) break;
+        }
+      }
+      return picked.slice(0, 4);
+    }
+
+    return FLAGSHIPS.map((f) => ({
+      id: `fallback-${f.slug}`,
+      name: f.defaultName,
+      slug: f.slug,
+      brand: "GEARVN Atelier",
+      categorySlug:
+        f.modelType === "HEADPHONE_ARC"
+          ? "tai-nghe"
+          : f.modelType === "MOUSE_PRO"
+            ? "chuot-gaming"
+            : "ban-phim-co",
+      categoryName:
+        f.modelType === "HEADPHONE_ARC"
+          ? "Tai nghe"
+          : f.modelType === "MOUSE_PRO"
+            ? "Chuột Gaming"
+            : "Bàn phím cơ",
+      basePrice: f.defaultPrice,
+      shortDesc: f.defaultDesc,
+      specsJson: null,
+      isCustomizable3D: true,
+      isExperienceable: true,
+      model3DType: f.modelType,
+      primaryImageUrl: resolveVariantMediaByCode(f.slug, f.defaultVariants[0].code).imageUrl,
+      totalStockQty: 10,
+      averageRating: 0,
+      reviewCount: 0,
+      variants: f.defaultVariants.map((v, idx) => ({
+        id: `${f.slug}-v-${idx}`,
+        variantCode: v.code,
+        name: v.name,
+        swatchPrimary: v.primaryHex,
+        swatchAccent: v.accentHex,
+        effectivePrice: f.defaultPrice,
+        stockQty: 10,
+      })),
+    }));
+  }, [liveProducts, productsBySlug]);
+
+  const displayCategories = useMemo(() => {
+    if (categories.length > 0) return categories;
+    return [
+      { id: "c1", slug: "ban-phim-co", name: "Bàn phím cơ", sortOrder: 1, productCount: 2 },
+      { id: "c2", slug: "chuot-gaming", name: "Chuột Gaming", sortOrder: 2, productCount: 2 },
+      { id: "c3", slug: "tai-nghe", name: "Tai nghe", sortOrder: 3, productCount: 2 },
+      { id: "c4", slug: "lot-chuot", name: "Lót chuột", sortOrder: 4, productCount: 2 },
+      { id: "c5", slug: "gia-do-laptop", name: "Giá đỡ Laptop", sortOrder: 5, productCount: 2 },
+    ];
+  }, [categories]);
+
+  const studioHref = `/studio-3d/${currentSpec.slug}?variant=${encodeURIComponent(activeVariant.code)}`;
+  const bookingHref = `/booking?product=${encodeURIComponent(currentSpec.slug)}${
+    activeLiveVariant ? `&variant=${encodeURIComponent(activeLiveVariant.id)}` : ""
+  }`;
 
   return (
-    <div className="bg-[#0A0A0C] text-[#F4F1EB]">
+    <div>
       {/* =====================================================================
-          BAND 1: HERO EDITORIAL + 3D FLAGSHIP SWITCHER
+          1. ORIGINAL HERO BANNER — 6-LAYER DARK EDITORIAL + GRID + GEARVN + 3D
+          (Restored strictly to pre-redesign visual spec; Bands 2-7 stay redesigned)
          ===================================================================== */}
-      <section className="editorial-grid-bg relative overflow-hidden border-b border-white/10 pt-5 pb-12 sm:pt-8 sm:pb-16 lg:pt-12 lg:pb-20">
-        {/* Giant Background Watermark */}
+      <section
+        data-testid="hero-section-original"
+        className={`${heroStyles.heroSection} border-b border-white/10 pt-5 pb-12 sm:pt-8 sm:pb-16 lg:pt-12 lg:pb-20`}
+      >
+        {/* Layer 2: Scoped Original 64x64 Background Grid */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute left-1/2 top-4 -translate-x-1/2 select-none font-heading text-[22vw] font-bold leading-none tracking-[0.12em] text-white/[0.025] lg:text-[18rem]"
+          data-testid="hero-background-grid"
+          className={heroStyles.gridLayer}
+        />
+
+        {/* Layer 3: Giant GEARVN Background Typography */}
+        <div
+          aria-hidden="true"
+          data-testid="hero-giant-wordmark"
+          className={heroStyles.giantWordmark}
         >
           GEARVN
         </div>
 
-        <div className="relative mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
-          {/* Flagship Model Switcher Row — Always visible on first screen (390px + 1440px) */}
-          <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+        <div className="relative z-10 mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
+          {/* Layer 6: Flagship Model Switcher Row (Pill) + 3D Status Badge */}
+          <div className="relative z-20 mb-5 flex flex-wrap items-center justify-between gap-3">
             <div
               className="inline-flex rounded-full border border-white/15 bg-[#131317] p-1"
               role="tablist"
               aria-label="Chọn mẫu flagship 3D"
             >
-              {FLAGSHIPS.map((item) => {
+              {availableFlagships.map((item) => {
                 const isSelected = item.slug === currentSpec.slug;
                 return (
                   <button
@@ -282,25 +430,43 @@ export function HomeLanding() {
               })}
             </div>
 
-            <span className="font-mono-tech hidden items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-[#9E9A91] sm:inline-flex">
-              <Sparkles className="h-3.5 w-3.5 text-[#D84A2E]" />
-              <span>Atelier 3D WebGL Real-time</span>
-            </span>
+            {heroWebglActive ? (
+              <span
+                data-testid="hero-webgl-badge"
+                className="font-mono-tech hidden items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-[#9E9A91] sm:inline-flex"
+              >
+                <Sparkles className="h-3.5 w-3.5 text-[#D84A2E]" />
+                <span>Atelier 3D WebGL Real-time</span>
+              </span>
+            ) : (
+              <span
+                data-testid="hero-webgl-badge"
+                className="font-mono-tech hidden items-center gap-2 text-[11px] uppercase tracking-[0.18em] text-[#9E9A91] sm:inline-flex"
+              >
+                <span>Chế độ xem ảnh 2D</span>
+              </span>
+            )}
           </div>
 
           <div className="grid items-center gap-7 lg:grid-cols-12 lg:gap-10">
-            {/* 3D Canvas Right on Desktop, Compact Showcase Above CTA on Mobile */}
-            <div className="order-1 min-w-0 lg:order-2 lg:col-span-7">
+            {/* Layer 4: Product Preview / 3D Canvas (Right on Desktop, Top on Mobile) */}
+            <div className="relative z-10 order-1 min-w-0 lg:order-2 lg:col-span-7">
               <HeroShowcase3D
                 modelType={currentSpec.modelType}
                 activeVariant={activeVariant}
-                fallbackImageUrl={currentSpec.fallbackImage}
+                fallbackImageUrl={heroMedia.imageUrl}
+                fallbackAltText={heroMedia.altText}
+                isExactColorMatch={heroMedia.isExactColorMatch}
                 productName={displayName}
+                onWebglStateChange={setHeroWebglActive}
               />
             </div>
 
-            {/* Editorial Copy & Primary CTA */}
-            <div className="order-2 min-w-0 space-y-4 lg:order-1 lg:col-span-5 lg:space-y-5">
+            {/* Layer 5 & 6: Hero Content & Interactive Controls (Left on Desktop) */}
+            <div
+              key={currentSpec.slug}
+              className={`${heroStyles.contentReveal} relative z-20 order-2 min-w-0 space-y-4 lg:order-1 lg:col-span-5 lg:space-y-5`}
+            >
               <p className="font-mono-tech text-[11px] uppercase tracking-[0.2em] text-[#D84A2E]">
                 {currentSpec.kicker}
               </p>
@@ -313,24 +479,40 @@ export function HomeLanding() {
                 {currentSpec.heroSubline}
               </p>
 
-              {/* Price + Quick Color Swatches */}
+              {/* Original Price + Color Selector Card (Dynamic live price & synced color) */}
               <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/10 bg-[#131317]/90 px-4 py-3">
                 <div>
                   <p className="text-[11px] uppercase tracking-wider text-[#9E9A91]">
-                    {displayName} · <span className="text-[#C89B6E]">Giá kit từ</span>
+                    {displayName} ·{" "}
+                    <span className="text-[#C89B6E]">
+                      {currentIsKit ? "Giá kit từ" : "Giá phiên bản"}
+                    </span>
+                    {isOutOfStock && (
+                      <span className="ml-2 text-[#EA5A3D]">· Tạm hết hàng</span>
+                    )}
                   </p>
-                  <p className="font-mono-tech text-xl font-bold text-[#F4F1EB] sm:text-2xl">
+                  <p
+                    data-testid="hero-active-price"
+                    aria-live="polite"
+                    className="font-mono-tech tabular-price text-xl font-bold text-[#F4F1EB] sm:text-2xl"
+                  >
                     {formatVnd(displayPrice)}
                   </p>
                 </div>
 
-                <div className="flex items-center gap-2" aria-label="Chọn phối màu">
+                <div
+                  className="flex items-center gap-2"
+                  role="group"
+                  aria-label={`Chọn phối màu cho ${displayName}`}
+                >
                   {availableVariants.map((variant) => {
                     const selected = variant.code === activeVariant.code;
                     return (
                       <button
                         key={variant.code}
                         type="button"
+                        data-testid={`hero-swatch-${variant.code}`}
+                        aria-pressed={selected}
                         onClick={() => setVariantCode(variant.code)}
                         title={variant.name}
                         aria-label={`Phối màu ${variant.name}`}
@@ -350,11 +532,12 @@ export function HomeLanding() {
                 </div>
               </div>
 
-              {/* Single Primary CTA + Secondary Booking CTA */}
+              {/* Original Two Pill CTA Buttons */}
               <div className="flex flex-wrap items-center gap-3 pt-1">
                 <Link
-                  href={`/studio-3d/${currentSpec.slug}?variant=${encodeURIComponent(activeVariant.code)}`}
+                  href={studioHref}
                   prefetch={false}
+                  data-testid="hero-primary-cta"
                   className="inline-flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#D84A2E] px-5 py-3 text-sm font-semibold text-[#F4F1EB] shadow-lg shadow-[#D84A2E]/20 transition-all hover:bg-[#EA5A3D] sm:flex-initial sm:px-6"
                 >
                   <Sliders className="h-4 w-4 shrink-0" />
@@ -362,8 +545,9 @@ export function HomeLanding() {
                 </Link>
 
                 <Link
-                  href={`/booking?product=${currentSpec.slug}`}
+                  href={bookingHref}
                   prefetch={false}
+                  data-testid="hero-booking-cta"
                   className="inline-flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-white/20 bg-[#131317] px-5 py-3 text-sm font-medium text-[#F4F1EB] transition-colors hover:border-[#D84A2E]/60 sm:flex-initial"
                 >
                   <CalendarClock className="h-4 w-4 shrink-0 text-[#9E9A91]" />
@@ -376,98 +560,62 @@ export function HomeLanding() {
       </section>
 
       {/* =====================================================================
-          BAND 2: 3 FLAGSHIP PRODUCT COMPARISON ROW (Synced Specs & Pricing)
+          2. DANH MỤC CÓ ẢNH — WARM LIGHT SURFACE (#F6F5F2)
          ===================================================================== */}
-      <section className="border-b border-white/10 bg-[#0A0A0C] py-14 sm:py-20">
-        <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
-          <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+      <section className="bg-[#F6F5F2] py-14 text-[#171719] sm:py-20 lg:py-24">
+        <div className="atelier-container">
+          <div className="mb-8 flex flex-wrap items-end justify-between gap-4 sm:mb-10">
             <div>
-              <p className="font-mono-tech text-xs uppercase tracking-[0.2em] text-[#D84A2E]">
-                Bộ sưu tập chủ lực
-              </p>
-              <h2 className="mt-1.5 font-heading text-2xl font-bold text-[#F4F1EB] sm:text-3xl">
-                Ba thiết bị tiêu biểu của GEARVN Atelier
+              <h2 className="font-heading type-section text-[#171719]">
+                Chọn theo nhóm thiết bị
               </h2>
+              <p className="mt-2 text-base text-[#595962]">
+                Năm dòng sản phẩm trọng tâm được chọn lọc cho bàn làm việc và thi đấu.
+              </p>
             </div>
-
             <Link
               href="/products"
-              prefetch={false}
-              className="inline-flex items-center gap-2 text-sm font-medium text-[#F4F1EB] hover:text-[#D84A2E]"
+              className="inline-flex min-h-[44px] items-center gap-1.5 text-sm font-semibold text-[#C7381E] hover:underline"
             >
-              <span>Xem toàn bộ 10+ thiết bị</span>
-              <ArrowRight className="h-4 w-4 text-[#D84A2E]" />
+              <span>Xem tất cả sản phẩm</span>
+              <ArrowRight className="h-4 w-4" />
             </Link>
           </div>
 
-          <div className="grid gap-6 md:grid-cols-3">
-            {FLAGSHIPS.map((spec) => {
-              const live = liveProducts[spec.slug];
-              const cardName = live?.name ?? spec.defaultName;
-              const cardPrice = live?.basePrice ?? spec.defaultPrice;
-              const imgUrl = spec.fallbackImage;
-
+          <div className="grid grid-cols-2 gap-3 sm:gap-5 lg:grid-cols-5">
+            {displayCategories.slice(0, 5).map((cat) => {
+              const visual = CATEGORY_VISUALS[cat.slug] ?? {
+                image: "/images/products/gearvn-k75-pro/01-obsidian.webp",
+                subtitle: cat.description || "Xem sản phẩm",
+              };
               return (
-                <article
-                  key={spec.slug}
-                  className="group flex flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#131317] transition-colors hover:border-[#D84A2E]/50"
+                <Link
+                  key={cat.slug}
+                  href={`/products?categorySlug=${encodeURIComponent(cat.slug)}`}
+                  className="group flex flex-col overflow-hidden rounded-2xl border border-[#171719]/10 bg-white transition-colors hover:border-[#C7381E]/50"
                 >
-                  <Link href={`/products/${spec.slug}`} prefetch={false} className="relative block aspect-[16/10] overflow-hidden bg-[#1B1B21]">
+                  <div className="aspect-[4/3] overflow-hidden bg-[#ECEAE4]">
                     <img
-                      src={imgUrl}
-                      alt={cardName}
-                      className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
+                      src={visual.image}
+                      alt={cat.name}
+                      loading="lazy"
+                      className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.04]"
                     />
-                    <div className="absolute left-3 top-3 flex items-center gap-1.5 rounded-full bg-[#0A0A0C]/85 px-2.5 py-1 text-[10px] font-medium text-[#F4F1EB] backdrop-blur-md">
-                      <Sparkles className="h-3 w-3 text-[#D84A2E]" />
-                      <span>Studio 3D</span>
-                    </div>
-                  </Link>
-
-                  <div className="flex flex-1 flex-col p-5">
-                    <Link
-                      href={`/products/${spec.slug}`}
-                      prefetch={false}
-                      className="min-h-[3.25rem] font-heading text-lg font-semibold leading-snug text-[#F4F1EB] group-hover:text-[#D84A2E]"
-                    >
-                      {cardName}
-                    </Link>
-
-                    <p className="font-mono-tech mt-1 text-xs text-[#9E9A91]">
-                      {spec.highlights}
-                    </p>
-
-                    <p className="mt-2 flex items-center gap-1.5 text-xs text-[#9E9A91]">
-                      <MapPin className="h-3.5 w-3.5 text-[#D84A2E]" />
-                      <span>Có sẵn trải nghiệm tại Showroom</span>
-                    </p>
-
-                    <div className="mt-auto pt-5">
-                      <p className="font-mono-tech text-[10px] uppercase tracking-wider text-[#C89B6E]">
-                        Giá kit từ
-                      </p>
-                      <p className="font-mono-tech mb-3 text-lg font-bold text-[#F4F1EB]">
-                        {formatVnd(cardPrice)}
-                      </p>
-                      <div className="flex gap-2">
-                        <Link
-                          href={`/studio-3d/${spec.slug}`}
-                          prefetch={false}
-                          className="flex-1 rounded-full bg-[#D84A2E] px-4 py-2 text-center text-xs font-semibold text-[#F4F1EB] transition-colors hover:bg-[#EA5A3D]"
-                        >
-                          Tùy chỉnh 3D
-                        </Link>
-                        <Link
-                          href={`/products/${spec.slug}`}
-                          prefetch={false}
-                          className="rounded-full border border-white/15 px-4 py-2 text-xs font-medium text-[#F4F1EB] hover:border-white/35"
-                        >
-                          Chi tiết
-                        </Link>
-                      </div>
-                    </div>
                   </div>
-                </article>
+                  <div className="p-3.5 sm:p-4">
+                    <div className="flex items-baseline justify-between gap-2">
+                      <h3 className="font-heading text-sm font-bold text-[#171719] group-hover:text-[#C7381E] sm:text-base">
+                        {cat.name}
+                      </h3>
+                      <span className="font-mono-tech text-xs text-[#595962]">
+                        {cat.productCount}
+                      </span>
+                    </div>
+                    <p className="mt-1 line-clamp-1 text-xs text-[#595962]">
+                      {visual.subtitle}
+                    </p>
+                  </div>
+                </Link>
               );
             })}
           </div>
@@ -475,41 +623,151 @@ export function HomeLanding() {
       </section>
 
       {/* =====================================================================
-          BAND 3: CRAFTSMANSHIP & ENGINEERING GALLERY
+          3. SẢN PHẨM NỔI BẬT — WARM LIGHT SURFACE (#F6F5F2)
          ===================================================================== */}
-      <section className="border-b border-white/10 bg-[#0A0A0C] py-14 sm:py-20">
-        <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
-          <div className="mb-10 max-w-2xl space-y-2">
-            <p className="font-mono-tech text-xs uppercase tracking-[0.2em] text-[#D84A2E]">
-              Kỹ nghệ chế tác
-            </p>
-            <h2 className="font-heading text-2xl font-bold text-[#F4F1EB] sm:text-3xl">
-              Vật liệu chuẩn hàng không &amp; Âm học tinh chỉnh
+      <section className="border-t border-[#171719]/10 bg-[#F6F5F2] py-14 text-[#171719] sm:py-20 lg:py-24">
+        <div className="atelier-container">
+          <div className="mb-8 flex flex-wrap items-end justify-between gap-4 sm:mb-10">
+            <div>
+              <h2 className="font-heading type-section text-[#171719]">
+                Thiết bị nổi bật tại Atelier
+              </h2>
+              <p className="mt-2 text-base text-[#595962]">
+                So sánh nhanh màu sắc, thông số chính và giá thực tế của từng phiên bản.
+              </p>
+            </div>
+            <Link
+              href="/products"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-xl border border-[#171719]/20 bg-white px-4 py-2 text-sm font-semibold text-[#171719] transition-colors hover:border-[#C7381E] hover:text-[#C7381E]"
+            >
+              <span>Mở danh mục đầy đủ</span>
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-6 lg:grid-cols-4">
+            {featuredProducts.map((product) => (
+              <ProductCard
+                key={product.slug}
+                product={product}
+                onQuickAdd={(variantId) => void addItem({ variantId, quantity: 1 })}
+              />
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* =====================================================================
+          4. TRẢI NGHIỆM STUDIO 3D — DARK CONTRAST BAND (#0D0D0F)
+         ===================================================================== */}
+      <section className="bg-[#0D0D0F] py-16 text-[#F5F5F7] sm:py-24 lg:py-28">
+        <div className="atelier-container">
+          <div className="grid items-center gap-10 lg:grid-cols-12 lg:gap-12">
+            <div className="space-y-6 lg:col-span-5">
+              <p className="text-sm font-semibold text-[#F05A3E]">
+                Xưởng tùy chỉnh GEARVN Studio 3D
+              </p>
+              <h2 className="font-heading type-section text-[#F5F5F7]">
+                Tự chọn từng linh kiện, thấy rõ chênh lệch giá
+              </h2>
+              <p className="text-base leading-relaxed text-[#B1B1B8]">
+                Phối vỏ nhôm CNC, tấm định vị, switch và keycap trên 4 dòng thiết bị hỗ trợ Studio. Hệ thống kiểm tra tương thích tự động, cho nghe thử âm gõ và lưu mã chia sẻ để mở lại hoặc mang ra Showroom thử trực tiếp.
+              </p>
+
+              <ol className="space-y-3 border-t border-white/12 pt-5 text-sm text-[#F5F5F7]">
+                <li className="flex gap-3">
+                  <span className="font-mono-tech text-[#F05A3E]">01</span>
+                  <span>Chọn màu vỏ, vật liệu và cảm giác gõ hoặc cầm nắm.</span>
+                </li>
+                <li className="flex gap-3">
+                  <span className="font-mono-tech text-[#F05A3E]">02</span>
+                  <span>Đối chiếu giá nền và từng khoản cộng thêm minh bạch.</span>
+                </li>
+                <li className="flex gap-3">
+                  <span className="font-mono-tech text-[#F05A3E]">03</span>
+                  <span>Thêm cấu hình vào giỏ hoặc gửi mã cấu hình đến Showroom.</span>
+                </li>
+              </ol>
+
+              <div className="flex flex-wrap gap-3 pt-2">
+                <Link
+                  href="/studio-3d/gearvn-k75-pro"
+                  prefetch={false}
+                  className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-xl bg-[#C7381E] px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#AE2E17]"
+                >
+                  <Sliders className="h-4 w-4" />
+                  <span>Mở Studio 3D</span>
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setIsAiModalOpen(true)}
+                  className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-xl border border-white/20 px-5 py-3 text-sm font-semibold text-[#F5F5F7] transition-colors hover:border-white/45"
+                >
+                  <Cpu className="h-4 w-4 text-[#F05A3E]" />
+                  <span>Gợi ý cấu hình AI</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="lg:col-span-7">
+              <div className="overflow-hidden rounded-2xl bg-[#19191C]">
+                <img
+                  src="/images/products/gearvn-k75-pro/05-switches.webp"
+                  alt="Switch cơ học và cấu kiện tùy chỉnh trong GEARVN Studio 3D"
+                  loading="lazy"
+                  className="aspect-[16/10] w-full object-cover"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* =====================================================================
+          5. CÔNG NGHỆ & VẬT LIỆU — WARM LIGHT EDITORIAL (#F6F5F2)
+         ===================================================================== */}
+      <section className="bg-[#F6F5F2] py-16 text-[#171719] sm:py-24 lg:py-28">
+        <div className="atelier-container space-y-12 lg:space-y-16">
+          <div className="max-w-2xl">
+            <h2 className="font-heading type-section text-[#171719]">
+              Vật liệu chế tác và kết cấu bên trong
             </h2>
-            <p className="font-editorial text-lg italic text-[#9E9A91]">
-              Từng đường phay CNC và lớp phủ Anodized được kiểm định trước khi giao đến bàn thi đấu của bạn.
+            <p className="mt-3 text-base text-[#595962]">
+              Đặt gần ánh sáng tự nhiên để thấy độ hoàn thiện bề mặt, khe phay và từng thành phần có thể bảo dưỡng lâu dài.
             </p>
           </div>
 
-          <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-4">
-            {CRAFT_GALLERY.map((card) => (
+          <div className="space-y-10 lg:space-y-16">
+            {MATERIAL_STORIES.map((story, idx) => (
               <div
-                key={card.title}
-                className="overflow-hidden rounded-2xl border border-white/10 bg-[#131317]"
+                key={story.title}
+                className="grid items-center gap-6 lg:grid-cols-12 lg:gap-12"
               >
-                <div className="aspect-[4/3] overflow-hidden bg-[#1B1B21]">
+                <div
+                  className={`overflow-hidden rounded-2xl bg-[#ECEAE4] lg:col-span-7 ${
+                    idx % 2 === 1 ? "lg:order-2" : ""
+                  }`}
+                >
                   <img
-                    src={card.img}
-                    alt={card.title}
-                    className="h-full w-full object-cover"
+                    src={story.image}
+                    alt={story.alt}
+                    loading="lazy"
+                    className="aspect-[16/10] w-full object-cover"
                   />
                 </div>
-                <div className="space-y-1.5 p-4">
-                  <h3 className="font-heading text-base font-semibold text-[#F4F1EB]">
-                    {card.title}
+                <div
+                  className={`space-y-3 lg:col-span-5 ${
+                    idx % 2 === 1 ? "lg:order-1" : ""
+                  }`}
+                >
+                  <p className="text-sm font-semibold text-[#C7381E]">
+                    {story.eyebrow}
+                  </p>
+                  <h3 className="font-heading text-2xl font-bold leading-snug text-[#171719] sm:text-3xl">
+                    {story.title}
                   </h3>
-                  <p className="text-xs leading-relaxed text-[#9E9A91]">
-                    {card.caption}
+                  <p className="text-base leading-relaxed text-[#595962]">
+                    {story.body}
                   </p>
                 </div>
               </div>
@@ -519,69 +777,128 @@ export function HomeLanding() {
       </section>
 
       {/* =====================================================================
-          BAND 4: ALABASTER CONTRAST BAND (#F5F2EC) — STUDIO 3D & SHOWROOM BOOKING
+          6. GÓC MÁY THỰC TẾ & SHOWROOM TRẢI NGHIỆM — WARM ARCHITECTURAL BAND
          ===================================================================== */}
-      <section className="bg-[#F5F2EC] py-16 text-[#121215] sm:py-22">
-        <div className="mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
-          <div className="grid gap-8 lg:grid-cols-2 lg:gap-12">
-            {/* Card 1: Customizer 3D + AI Gear Advisor */}
-            <div className="flex flex-col justify-between rounded-2xl border border-[#121215]/15 bg-[#EAE5DC] p-7 sm:p-9">
-              <div className="space-y-4">
-                <div className="inline-flex items-center gap-2 rounded-full bg-[#121215] px-3 py-1 text-[11px] font-medium uppercase tracking-widest text-[#F4F1EB]">
-                  <Cpu className="h-3.5 w-3.5 text-[#D84A2E]" />
-                  <span>Custom 3D &amp; AI Tư Vấn</span>
-                </div>
-                <h2 className="font-heading text-2xl font-bold leading-tight text-[#121215] sm:text-3xl">
-                  Xưởng Tùy Chỉnh 3D &amp; Định Giá Linh Kiện Thời Gian Thực
-                </h2>
-                <p className="text-sm leading-relaxed text-[#57544E] sm:text-base">
-                  Phối màu vỏ CNC, chọn plate FR4 / PC / Brass, so sánh switch và nghe thử âm gõ trực tiếp. Hệ thống tự kiểm tra tương thích linh kiện, lưu mã chia sẻ ShareCode và đẩy thẳng vào giỏ hàng.
-                </p>
+      <section className="border-t border-[#171719]/10 bg-white py-16 text-[#171719] sm:py-24">
+        <div className="atelier-container space-y-10">
+          <div className="grid items-end gap-4 lg:grid-cols-12">
+            <div className="lg:col-span-7">
+              <p className="text-sm font-semibold text-[#C7381E]">
+                Showroom GEARVN Atelier
+              </p>
+              <h2 className="mt-2 font-heading type-section text-[#171719]">
+                Gõ thử, cầm thử và nghe trực tiếp trước khi quyết định
+              </h2>
+            </div>
+            <div className="lg:col-span-5 lg:text-right">
+              <Link
+                href="/booking"
+                prefetch={false}
+                className="inline-flex min-h-[50px] items-center justify-center gap-2 rounded-xl bg-[#C7381E] px-6 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#AE2E17]"
+              >
+                <CalendarClock className="h-4 w-4" />
+                <span>Đặt lịch trải nghiệm miễn phí</span>
+              </Link>
+            </div>
+          </div>
+
+          <div className="grid gap-4 lg:grid-cols-12 lg:gap-6">
+            <div className="overflow-hidden rounded-2xl bg-[#ECEAE4] lg:col-span-7">
+              <img
+                src="/images/products/gearvn-arc-01/04-lifestyle.webp"
+                alt="Không gian nghe kiểm âm và góc máy thực tế tại GEARVN Atelier"
+                loading="lazy"
+                className="aspect-[16/10] h-full w-full object-cover"
+              />
+            </div>
+
+            <div className="flex flex-col justify-between gap-4 lg:col-span-5">
+              <div className="overflow-hidden rounded-2xl bg-[#ECEAE4]">
+                <img
+                  src="/images/products/gearvn-stand-fold/08-lifestyle-desk.webp"
+                  alt="Góc bàn làm việc tối giản với thiết bị GEARVN"
+                  loading="lazy"
+                  className="aspect-[16/9] w-full object-cover"
+                />
               </div>
-              <div className="mt-7 flex flex-wrap gap-3">
-                <Link
-                  href="/studio-3d/gearvn-k75-pro"
-                  prefetch={false}
-                  className="inline-flex items-center gap-2 rounded-full bg-[#D84A2E] px-6 py-3 text-sm font-semibold text-[#F4F1EB] transition-colors hover:bg-[#EA5A3D]"
-                >
-                  <span>Khám phá Studio 3D</span>
-                  <ArrowRight className="h-4 w-4" />
-                </Link>
-                <button
-                  type="button"
-                  data-testid="home-open-ai-advisor"
-                  onClick={() => setIsAiModalOpen(true)}
-                  className="inline-flex items-center gap-2 rounded-full border border-[#121215]/25 px-5 py-3 text-sm font-semibold text-[#121215] transition-colors hover:border-[#121215] hover:bg-[#121215]/5"
-                >
-                  <Cpu className="h-4 w-4 text-[#D84A2E]" />
-                  <span>Tìm gear bằng AI</span>
-                </button>
+
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-1">
+                <div className="rounded-2xl border border-[#171719]/10 bg-[#F6F5F2] p-4">
+                  <p className="font-heading text-base font-bold text-[#171719]">
+                    TP.HCM — Quận 1
+                  </p>
+                  <p className="mt-1 flex items-start gap-2 text-sm text-[#595962]">
+                    <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#C7381E]" />
+                    <span>142 Nguyễn Thị Minh Khai, P. Võ Thị Sáu, Quận 1</span>
+                  </p>
+                  <p className="mt-1.5 flex items-center gap-2 text-xs text-[#595962]">
+                    <Clock className="h-3.5 w-3.5 shrink-0" />
+                    <span>09:30 – 21:00 hằng ngày · Phiên 90 phút</span>
+                  </p>
+                </div>
+
+                <div className="rounded-2xl border border-[#171719]/10 bg-[#F6F5F2] p-4">
+                  <p className="font-heading text-base font-bold text-[#171719]">
+                    Hà Nội — Hoàn Kiếm
+                  </p>
+                  <p className="mt-1 flex items-start gap-2 text-sm text-[#595962]">
+                    <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#C7381E]" />
+                    <span>28 Lý Thường Kiệt, Quận Hoàn Kiếm, Hà Nội</span>
+                  </p>
+                  <p className="mt-1.5 flex items-center gap-2 text-xs text-[#595962]">
+                    <Clock className="h-3.5 w-3.5 shrink-0" />
+                    <span>09:30 – 21:00 hằng ngày · Đổi hoặc hủy trước 2 giờ</span>
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* =====================================================================
+          7. CHÍNH SÁCH MINH BẠCH — WARM LIGHT STRIP (#F6F5F2)
+         ===================================================================== */}
+      <section className="border-t border-[#171719]/10 bg-[#F6F5F2] py-12 text-[#171719] sm:py-16">
+        <div className="atelier-container">
+          <div className="grid gap-6 sm:grid-cols-3">
+            <div className="flex items-start gap-3.5">
+              <Truck className="mt-0.5 h-5 w-5 shrink-0 text-[#C7381E]" />
+              <div>
+                <h3 className="font-heading text-base font-bold">
+                  Miễn phí giao hàng từ {formatVnd(1_000_000)}
+                </h3>
+                <p className="mt-1 text-sm text-[#595962]">
+                  Đơn dưới {formatVnd(1_000_000)} áp dụng phí tiêu chuẩn {formatVnd(30_000)}.
+                </p>
               </div>
             </div>
 
-            {/* Card 2: Showroom Experience Booking */}
-            <div className="flex flex-col justify-between rounded-2xl border border-[#121215]/15 bg-[#131317] p-7 text-[#F4F1EB] sm:p-9">
-              <div className="space-y-4">
-                <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1 text-[11px] font-medium uppercase tracking-widest text-[#F4F1EB]">
-                  <MapPin className="h-3.5 w-3.5 text-[#D84A2E]" />
-                  <span>TP.HCM Q1 &amp; Hà Nội Hoàn Kiếm</span>
-                </div>
-                <h2 className="font-heading text-2xl font-bold leading-tight sm:text-3xl">
-                  Đặt Lịch Trải Nghiệm Thực Tế Trước Khi Xuống Tiền
-                </h2>
-                <p className="text-sm leading-relaxed text-[#9E9A91] sm:text-base">
-                  Giữ trước khu vực Keyboard &amp; Switch Lab, FPS Mouse Arena hoặc Acoustic Listening Room 1:1. Đính kèm bản build 3D để kỹ thuật viên lắp sẵn switch bạn muốn thử.
+            <div className="flex items-start gap-3.5">
+              <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-[#C7381E]" />
+              <div>
+                <h3 className="font-heading text-base font-bold">
+                  Thanh toán COD &amp; SePay VietQR 24/7
+                </h3>
+                <p className="mt-1 text-sm text-[#595962]">
+                  Kiểm tra ngoại quan khi nhận hàng COD hoặc đối soát chuyển khoản tự động.
                 </p>
               </div>
-              <div className="mt-7">
-                <Link
-                  href="/booking"
-                  prefetch={false}
-                  className="inline-flex items-center gap-2 rounded-full bg-[#F4F1EB] px-6 py-3 text-sm font-semibold text-[#121215] transition-colors hover:bg-[#D84A2E] hover:text-[#F4F1EB]"
-                >
-                  <CalendarClock className="h-4 w-4" />
-                  <span>Đặt lịch Showroom ngay</span>
-                </Link>
+            </div>
+
+            <div className="flex items-start gap-3.5">
+              <CalendarClock className="mt-0.5 h-5 w-5 shrink-0 text-[#C7381E]" />
+              <div>
+                <h3 className="font-heading text-base font-bold">
+                  Hỗ trợ thay thế mô-đun tại Showroom
+                </h3>
+                <p className="mt-1 text-sm text-[#595962]">
+                  Xem đầy đủ điều khoản tại{" "}
+                  <Link href="/policies" className="font-semibold text-[#C7381E] hover:underline">
+                    Chính sách &amp; Hỗ trợ
+                  </Link>
+                  .
+                </p>
               </div>
             </div>
           </div>
@@ -591,6 +908,7 @@ export function HomeLanding() {
       <AiGearAdvisorModal
         isOpen={isAiModalOpen}
         onClose={() => setIsAiModalOpen(false)}
+        categories={categories.length > 0 ? categories : undefined}
       />
     </div>
   );

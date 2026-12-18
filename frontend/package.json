@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test": "node --import ./tests/ts-alias-loader.mjs --test tests/frontend-core.test.mts"
   },
   "dependencies": {
     "@react-oauth/google": "^0.13.5",

@@ -19,6 +19,7 @@ interface CustomBuildDetailsDisclosureProps {
   defaultOpen?: boolean;
   onNavigateStudio?: () => void;
   compact?: boolean;
+  surface?: "light" | "dark";
 }
 
 export function CustomBuildDetailsDisclosure({
@@ -30,6 +31,7 @@ export function CustomBuildDetailsDisclosure({
   defaultOpen = false,
   onNavigateStudio,
   compact = false,
+  surface = "light",
 }: CustomBuildDetailsDisclosureProps) {
   const [isOpen, setIsOpen] = useState(defaultOpen);
 
@@ -55,25 +57,37 @@ export function CustomBuildDetailsDisclosure({
     ? `/studio-3d/${encodeURIComponent(productSlug)}?build=${encodeURIComponent(buildCode)}`
     : null;
 
+  const isLight = surface === "light";
+
   return (
-    <div className="mt-1.5 space-y-1.5">
+    <div className="mt-2 space-y-1.5">
       {summaryPreview && !isOpen && (
-        <p className="line-clamp-1 text-[11px] text-[#9E9A91]">{summaryPreview}</p>
+        <p
+          className={`line-clamp-1 text-xs ${
+            isLight ? "text-[#595962]" : "text-[#B1B1B8]"
+          }`}
+        >
+          {summaryPreview}
+        </p>
       )}
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2.5">
         <button
           type="button"
           onClick={() => setIsOpen((v) => !v)}
           aria-expanded={isOpen}
           data-testid={`toggle-build-details-${buildCode}`}
-          className="inline-flex items-center gap-1 rounded-full border border-[#D84A2E]/40 bg-[#D84A2E]/10 px-2.5 py-0.5 text-[11px] font-medium text-[#F4F1EB] transition hover:border-[#D84A2E] hover:bg-[#D84A2E]/20"
+          className={`inline-flex min-h-[32px] items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
+            isLight
+              ? "border-[#171719]/15 bg-white text-[#171719] hover:border-[#C7381E] hover:text-[#C7381E]"
+              : "border-white/15 bg-white/5 text-[#F5F5F7] hover:border-[#E3482B]"
+          }`}
         >
-          <span>{isOpen ? "Ẩn cấu hình" : "Xem cấu hình"}</span>
+          <span>{isOpen ? "Ẩn linh kiện" : "Xem linh kiện"}</span>
           {isOpen ? (
-            <ChevronUp className="h-3 w-3" />
+            <ChevronUp className="h-3.5 w-3.5" />
           ) : (
-            <ChevronDown className="h-3 w-3" />
+            <ChevronDown className="h-3.5 w-3.5" />
           )}
         </button>
 
@@ -82,7 +96,9 @@ export function CustomBuildDetailsDisclosure({
             href={studioHref}
             prefetch={false}
             onClick={onNavigateStudio}
-            className="inline-flex items-center gap-1 text-[11px] font-medium text-[#C89B6E] hover:text-[#F4F1EB] hover:underline"
+            className={`inline-flex items-center gap-1 text-xs font-semibold hover:underline ${
+              isLight ? "text-[#C7381E]" : "text-[#F05A3E]"
+            }`}
           >
             <Sliders className="h-3 w-3" />
             <span>Mở lại Studio</span>
@@ -93,15 +109,25 @@ export function CustomBuildDetailsDisclosure({
       {isOpen && (
         <div
           data-testid={`build-details-panel-${buildCode}`}
-          className={`rounded-xl border border-white/10 bg-[#0A0A0C]/90 ${
-            compact ? "p-2.5" : "p-3"
-          } space-y-1.5 text-xs`}
+          className={`rounded-xl border ${compact ? "p-3" : "p-3.5"} space-y-2 text-xs ${
+            isLight
+              ? "border-[#171719]/12 bg-white text-[#171719]"
+              : "border-white/12 bg-[#0D0D0F] text-[#F5F5F7]"
+          }`}
         >
-          <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-1.5">
-            <span className="font-mono-tech text-[10px] uppercase tracking-wider text-[#9E9A91]">
+          <div
+            className={`flex items-center justify-between gap-2 border-b pb-1.5 ${
+              isLight ? "border-[#171719]/10" : "border-white/10"
+            }`}
+          >
+            <span className={isLight ? "text-[#595962]" : "text-[#B1B1B8]"}>
               Mã cấu hình
             </span>
-            <span className="font-mono-tech text-[11px] font-semibold text-[#E46045]">
+            <span
+              className={`font-mono-tech font-semibold ${
+                isLight ? "text-[#C7381E]" : "text-[#F05A3E]"
+              }`}
+            >
               {buildCode}
             </span>
           </div>
@@ -114,14 +140,20 @@ export function CustomBuildDetailsDisclosure({
                   className="flex items-start justify-between gap-3"
                 >
                   <div className="min-w-0 flex-1">
-                    <span className="block text-[10px] text-[#9E9A91]">
+                    <span
+                      className={`block text-[11px] ${
+                        isLight ? "text-[#595962]" : "text-[#B1B1B8]"
+                      }`}
+                    >
                       {cleanGroupLabel(comp.groupLabel)}
                     </span>
-                    <span className="font-medium text-[#F4F1EB]">
-                      {comp.componentName}
-                    </span>
+                    <span className="font-medium">{comp.componentName}</span>
                   </div>
-                  <span className="font-mono-tech shrink-0 text-[11px] text-[#C89B6E]">
+                  <span
+                    className={`tabular-price shrink-0 font-semibold ${
+                      isLight ? "text-[#171719]" : "text-[#F5F5F7]"
+                    }`}
+                  >
                     {comp.priceDelta === 0
                       ? "Tiêu chuẩn"
                       : `+${formatVnd(comp.priceDelta)}`}
@@ -130,15 +162,21 @@ export function CustomBuildDetailsDisclosure({
               ))}
             </ul>
           ) : (
-            <p className="text-[11px] text-[#9E9A91]">
-              Cấu hình Custom 3D mã <span className="font-mono-tech text-[#F4F1EB]">{buildCode}</span>.
+            <p className={isLight ? "text-[#595962]" : "text-[#B1B1B8]"}>
+              Cấu hình tùy chỉnh mã <span className="font-mono-tech">{buildCode}</span>.
             </p>
           )}
 
           {finalEngraving && (
-            <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-1.5">
-              <span className="text-[10px] text-[#9E9A91]">Khắc laser</span>
-              <span className="font-mono-tech font-semibold text-[#C89B6E]">
+            <div
+              className={`flex items-center justify-between gap-2 border-t pt-1.5 ${
+                isLight ? "border-[#171719]/10" : "border-white/10"
+              }`}
+            >
+              <span className={isLight ? "text-[#595962]" : "text-[#B1B1B8]"}>
+                Khắc laser
+              </span>
+              <span className="font-mono-tech font-semibold">
                 &ldquo;{finalEngraving}&rdquo;
               </span>
             </div>

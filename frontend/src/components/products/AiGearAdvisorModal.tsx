@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { X, Cpu, Sparkles, Loader2, ArrowRight, Sliders } from "lucide-react";
+import { ArrowRight, Cpu, Loader2, Sliders, Sparkles, X } from "lucide-react";
 import { apiFetch } from "@/lib/api-client";
 import { formatVnd } from "@/lib/format";
 import type { CategoryDto, GearRecommendResponse } from "@/lib/types";
+import { useDialogFocusTrap } from "@/components/ui/useDialogFocusTrap";
 
 interface AiGearAdvisorModalProps {
   isOpen: boolean;
@@ -16,7 +17,7 @@ interface AiGearAdvisorModalProps {
 const GENRE_OPTIONS = [
   { id: "FPS", label: "FPS / Valorant / CS2" },
   { id: "MOBA", label: "MOBA / RPG" },
-  { id: "Work", label: "Làm việc / Coding" },
+  { id: "Work", label: "Làm việc / Lập trình" },
   { id: "Audio", label: "Kiểm âm / Studio" },
 ];
 
@@ -27,6 +28,7 @@ export function AiGearAdvisorModal({
   onClose,
   categories,
 }: AiGearAdvisorModalProps) {
+  const dialogRef = useRef<HTMLDivElement>(null);
   const [categorySlug, setCategorySlug] = useState<string>("");
   const [gameGenres, setGameGenres] = useState<string[]>(["FPS"]);
   const [gripStyle, setGripStyle] = useState<string>("claw");
@@ -38,6 +40,8 @@ export function AiGearAdvisorModal({
   const [fetchedCategories, setFetchedCategories] = useState<CategoryDto[]>([]);
 
   const hasPropCategories = Boolean(categories && categories.length > 0);
+
+  useDialogFocusTrap(isOpen, dialogRef, onClose);
 
   useEffect(() => {
     if (!isOpen || hasPropCategories) {
@@ -57,9 +61,7 @@ export function AiGearAdvisorModal({
           setFetchedCategories(data);
         }
       })
-      .catch(() => {
-        // Giữ fallback 5 danh mục mặc định nếu API lỗi hoặc request bị hủy
-      });
+      .catch(() => {});
 
     return () => {
       cancelled = true;
@@ -94,11 +96,9 @@ export function AiGearAdvisorModal({
         }),
       });
       setResult(response);
-    } catch (err) {
+    } catch {
       setError(
-        err instanceof Error
-          ? err.message
-          : "Máy chủ AI Advisor chưa sẵn sàng. Hãy đảm bảo Backend đang chạy.",
+        "Dịch vụ tư vấn AI hiện tạm gián đoạn. Bạn có thể thử lại hoặc tiếp tục duyệt danh mục sản phẩm.",
       );
     } finally {
       setIsLoading(false);
@@ -107,53 +107,58 @@ export function AiGearAdvisorModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="Trợ lý AI tư vấn Gaming Gear"
-      data-testid="ai-advisor-modal"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <button
-        type="button"
-        onClick={onClose}
-        className="fixed inset-0 bg-black/75 backdrop-blur-sm"
-        aria-label="Đóng hộp thoại AI"
-      />
-
-      <div className="relative z-10 flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-white/15 bg-[#131317] text-[#F4F1EB] shadow-2xl">
-        <div className="flex items-center justify-between border-b border-white/10 px-6 py-4">
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Trợ lý AI tư vấn thiết bị"
+        data-testid="ai-advisor-modal"
+        tabIndex={-1}
+        className="relative flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#171719]/15 bg-white text-[#171719] shadow-2xl"
+      >
+        <div className="flex items-center justify-between border-b border-[#171719]/10 px-5 py-4 sm:px-6">
           <div className="flex items-center gap-2.5">
-            <Cpu className="h-5 w-5 text-[#D84A2E]" />
+            <Cpu className="h-5 w-5 text-[#C7381E]" />
             <div>
               <h2 className="font-heading text-lg font-bold">
-                Trợ lý AI Tư vấn Gaming Gear
+                Tư vấn chọn thiết bị bằng AI
               </h2>
-              <p className="text-xs text-[#9E9A91]">
-                Phân tích nhu cầu game, kiểu cầm, chất âm &amp; ngân sách VNĐ
+              <p className="text-xs text-[#595962]">
+                Gợi ý mẫu phù hợp theo nhu cầu chơi game, kiểu cầm, chất âm và ngân sách
               </p>
             </div>
           </div>
           <button
             type="button"
+            data-autofocus
             onClick={onClose}
-            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/15 text-[#9E9A91] hover:text-[#F4F1EB]"
-            aria-label="Đóng"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[#171719]/15 text-[#595962] hover:border-[#171719] hover:text-[#171719]"
+            aria-label="Đóng hộp thoại tư vấn AI"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-6 py-5">
+        <div className="flex-1 overflow-y-auto px-5 py-5 sm:px-6">
           <form onSubmit={handleSubmit} className="space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-[#9E9A91]">
+                <label
+                  htmlFor="ai-cat"
+                  className="mb-1.5 block text-xs font-semibold text-[#595962]"
+                >
                   Danh mục quan tâm
                 </label>
                 <select
+                  id="ai-cat"
                   value={categorySlug}
                   onChange={(e) => setCategorySlug(e.target.value)}
-                  className="w-full rounded-lg border border-white/15 bg-[#0A0A0C] px-3 py-2 text-sm text-[#F4F1EB] focus:border-[#D84A2E] focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#171719]/20 bg-white px-3 py-2 text-sm text-[#171719]"
                 >
                   <option value="">Tất cả thiết bị</option>
                   {effectiveCategories.length > 0 ? (
@@ -166,7 +171,7 @@ export function AiGearAdvisorModal({
                     <>
                       <option value="ban-phim-co">Bàn phím cơ</option>
                       <option value="chuot-gaming">Chuột Gaming</option>
-                      <option value="tai-nghe">Tai nghe kiểm âm</option>
+                      <option value="tai-nghe">Tai nghe</option>
                       <option value="lot-chuot">Lót chuột</option>
                       <option value="gia-do-laptop">Giá đỡ Laptop</option>
                     </>
@@ -175,25 +180,29 @@ export function AiGearAdvisorModal({
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-[#9E9A91]">
-                  Kiểu cầm chuột (Grip Style)
+                <label
+                  htmlFor="ai-grip"
+                  className="mb-1.5 block text-xs font-semibold text-[#595962]"
+                >
+                  Kiểu cầm chuột
                 </label>
                 <select
+                  id="ai-grip"
                   value={gripStyle}
                   onChange={(e) => setGripStyle(e.target.value)}
-                  className="w-full rounded-lg border border-white/15 bg-[#0A0A0C] px-3 py-2 text-sm text-[#F4F1EB] focus:border-[#D84A2E] focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#171719]/20 bg-white px-3 py-2 text-sm text-[#171719]"
                 >
                   <option value="claw">Claw Grip (Vẩy nhanh)</option>
-                  <option value="palm">Palm Grip (Ôm tay)</option>
+                  <option value="palm">Palm Grip (Ôm lòng bàn tay)</option>
                   <option value="fingertip">Fingertip Grip (Đầu ngón)</option>
                 </select>
               </div>
             </div>
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-[#9E9A91]">
-                Thể loại &amp; Tác vụ chính
-              </label>
+              <p className="mb-1.5 text-xs font-semibold text-[#595962]">
+                Nhu cầu sử dụng chính
+              </p>
               <div className="flex flex-wrap gap-2">
                 {GENRE_OPTIONS.map((g) => {
                   const active = gameGenres.includes(g.id);
@@ -201,11 +210,12 @@ export function AiGearAdvisorModal({
                     <button
                       key={g.id}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => toggleGenre(g.id)}
-                      className={`rounded-full border px-3 py-1.5 text-xs font-medium transition-colors ${
+                      className={`min-h-[40px] rounded-xl border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
                         active
-                          ? "border-[#D84A2E] bg-[#D84A2E] text-[#F4F1EB]"
-                          : "border-white/15 bg-[#0A0A0C] text-[#9E9A91] hover:text-[#F4F1EB]"
+                          ? "border-[#C7381E] bg-[#C7381E] text-white"
+                          : "border-[#171719]/15 bg-[#F6F5F2] text-[#171719] hover:border-[#171719]/40"
                       }`}
                     >
                       {g.label}
@@ -217,35 +227,41 @@ export function AiGearAdvisorModal({
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-[#9E9A91]">
-                  Gu âm thanh bàn phím (Sound Profile)
+                <label
+                  htmlFor="ai-sound"
+                  className="mb-1.5 block text-xs font-semibold text-[#595962]"
+                >
+                  Gu âm thanh bàn phím
                 </label>
                 <select
+                  id="ai-sound"
                   value={soundPreference}
                   onChange={(e) => setSoundPreference(e.target.value)}
-                  className="w-full rounded-lg border border-white/15 bg-[#0A0A0C] px-3 py-2 text-sm text-[#F4F1EB] focus:border-[#D84A2E] focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-[#171719]/20 bg-white px-3 py-2 text-sm text-[#171719]"
                 >
-                  <option value="thock">Thock (Trầm ấm, sâu)</option>
-                  <option value="clack">Clack (Đanh, sắc nét)</option>
-                  <option value="creamy">Creamy (Mượt, tròn tiếng)</option>
-                  <option value="silent">Silent (Êm văn phòng)</option>
+                  <option value="thock">Trầm ấm, sâu (Thock)</option>
+                  <option value="clack">Đanh, sắc nét (Clack)</option>
+                  <option value="creamy">Mượt, tròn tiếng (Creamy)</option>
+                  <option value="silent">Êm, ít tiếng ồn (Silent)</option>
                 </select>
               </div>
 
               <div>
-                <label className="mb-1.5 block text-xs font-medium text-[#9E9A91]">
-                  Ngân sách tối đa: <span className="font-mono-tech text-[#F4F1EB]">{formatVnd(budgetVnd)}</span>
-                </label>
+                <p className="mb-1.5 text-xs font-semibold text-[#595962]">
+                  Ngân sách tối đa:{" "}
+                  <span className="tabular-price text-[#171719]">{formatVnd(budgetVnd)}</span>
+                </p>
                 <div className="flex flex-wrap gap-1.5">
                   {BUDGET_PRESETS.map((val) => (
                     <button
                       key={val}
                       type="button"
+                      aria-pressed={budgetVnd === val}
                       onClick={() => setBudgetVnd(val)}
-                      className={`font-mono-tech rounded-lg border px-2.5 py-1 text-xs transition-colors ${
+                      className={`font-mono-tech min-h-[38px] rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
                         budgetVnd === val
-                          ? "border-[#D84A2E] bg-[#D84A2E]/20 text-[#F4F1EB]"
-                          : "border-white/15 bg-[#0A0A0C] text-[#9E9A91] hover:text-[#F4F1EB]"
+                          ? "border-[#C7381E] bg-[#FFF1EE] text-[#C7381E]"
+                          : "border-[#171719]/15 bg-white text-[#595962] hover:text-[#171719]"
                       }`}
                     >
                       {(val / 1_000_000).toFixed(val % 1_000_000 === 0 ? 0 : 1)}tr
@@ -258,55 +274,74 @@ export function AiGearAdvisorModal({
             <button
               type="submit"
               disabled={isLoading}
-              className="flex w-full items-center justify-center gap-2 rounded-full bg-[#D84A2E] px-5 py-2.5 text-sm font-semibold text-[#F4F1EB] transition-colors hover:bg-[#EA5A3D] disabled:opacity-60"
+              className="flex min-h-[48px] w-full items-center justify-center gap-2 rounded-xl bg-[#C7381E] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#AE2E17] disabled:opacity-60"
             >
               {isLoading ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Đang phân tích nhu cầu của bạn…</span>
+                </>
               ) : (
-                <Sparkles className="h-4 w-4" />
+                <>
+                  <Sparkles className="h-4 w-4" />
+                  <span>Gợi ý sản phẩm phù hợp</span>
+                </>
               )}
-              <span>Phân tích &amp; Đề xuất cấu hình</span>
             </button>
           </form>
 
           {error && (
-            <div className="mt-4 rounded-xl border border-[#D84A2E]/40 bg-[#D84A2E]/15 p-3 text-xs text-[#F4F1EB]">
-              {error}
+            <div
+              role="alert"
+              className="mt-4 space-y-3 rounded-xl border border-[#B91C1C]/25 bg-[#FEF2F2] p-4 text-sm text-[#7F1D1D]"
+            >
+              <p>{error}</p>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="min-h-[38px] rounded-lg border border-[#171719]/20 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#171719]"
+                >
+                  Tiếp tục duyệt sản phẩm
+                </button>
+                <Link
+                  href="/products"
+                  onClick={onClose}
+                  className="inline-flex min-h-[38px] items-center rounded-lg bg-[#171719] px-3.5 py-1.5 text-xs font-semibold text-white"
+                >
+                  Mở danh mục đầy đủ
+                </Link>
+              </div>
             </div>
           )}
 
           {result && (
-            <div className="mt-6 space-y-4 border-t border-white/10 pt-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-sm font-medium text-[#F4F1EB]">{result.summaryReason}</p>
-                <span className="font-mono-tech rounded border border-white/15 px-2 py-0.5 text-[10px] text-[#9E9A91]">
-                  {result.source}
-                </span>
-              </div>
+            <div className="mt-6 space-y-4 border-t border-[#171719]/10 pt-5">
+              <p className="text-sm font-semibold text-[#171719]">{result.summaryReason}</p>
 
               <div className="space-y-2.5">
                 {result.recommendedProducts.map((item) => (
                   <div
                     key={item.slug}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#0A0A0C] p-3.5"
+                    className="flex items-center justify-between gap-3 rounded-xl border border-[#171719]/12 bg-[#F6F5F2] p-3.5"
                   >
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex items-center gap-2">
-                        <span className="font-mono-tech rounded-full bg-[#D84A2E]/20 px-2 py-0.5 text-[11px] font-semibold text-[#E46045]">
+                        <span className="font-mono-tech rounded-md bg-[#FFF1EE] px-2 py-0.5 text-xs font-semibold text-[#C7381E]">
                           {Math.round(item.matchScore * 100)}% phù hợp
                         </span>
-                        <span className="font-mono-tech truncate text-xs text-[#9E9A91]">
+                        <span className="font-mono-tech truncate text-xs text-[#595962]">
                           {item.slug}
                         </span>
                       </div>
-                      <p className="text-xs leading-relaxed text-[#F4F1EB]/90">
+                      <p className="text-sm leading-relaxed text-[#171719]">
                         {item.reason}
                       </p>
                     </div>
                     <Link
-                      href={`/products/${item.slug}`}
+                      href={`/products/${encodeURIComponent(item.slug)}`}
                       onClick={onClose}
-                      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-white/15 px-3 py-1.5 text-xs font-medium text-[#F4F1EB] hover:border-[#D84A2E]"
+                      className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-xl border border-[#171719]/20 bg-white px-3.5 py-1.5 text-xs font-semibold text-[#171719] hover:border-[#C7381E] hover:text-[#C7381E]"
                     >
                       <span>Xem</span>
                       <ArrowRight className="h-3.5 w-3.5" />
@@ -316,36 +351,28 @@ export function AiGearAdvisorModal({
               </div>
 
               {result.suggestedCustomBuild && (
-                <div className="rounded-xl border border-[#D84A2E]/40 bg-[#D84A2E]/10 p-4">
+                <div className="rounded-xl border border-[#C7381E]/30 bg-[#FFF7F5] p-4">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <p className="font-mono-tech text-[11px] uppercase tracking-wider text-[#E46045]">
-                        Gợi ý phối màu &amp; linh kiện Studio 3D
+                      <p className="text-xs font-semibold text-[#C7381E]">
+                        Gợi ý cấu hình Studio 3D
                       </p>
-                      <p className="mt-1 font-heading text-sm font-semibold text-[#F4F1EB]">
+                      <p className="mt-0.5 font-heading text-sm font-bold text-[#171719]">
                         {result.suggestedCustomBuild.productSlug}
                       </p>
                     </div>
                     <Link
-                      href={`/studio-3d/${result.suggestedCustomBuild.productSlug}?codes=${encodeURIComponent(
+                      href={`/studio-3d/${encodeURIComponent(
+                        result.suggestedCustomBuild.productSlug,
+                      )}?codes=${encodeURIComponent(
                         result.suggestedCustomBuild.componentCodes.join(","),
                       )}`}
                       onClick={onClose}
-                      className="inline-flex items-center gap-1.5 rounded-full bg-[#D84A2E] px-4 py-2 text-xs font-semibold text-[#F4F1EB] hover:bg-[#EA5A3D]"
+                      className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#C7381E] px-4 py-2 text-xs font-semibold text-white hover:bg-[#AE2E17]"
                     >
                       <Sliders className="h-3.5 w-3.5" />
                       <span>Mở trong Studio 3D</span>
                     </Link>
-                  </div>
-                  <div className="mt-2.5 flex flex-wrap gap-1.5">
-                    {result.suggestedCustomBuild.componentCodes.map((code) => (
-                      <span
-                        key={code}
-                        className="font-mono-tech rounded border border-white/15 bg-[#0A0A0C] px-2 py-0.5 text-[11px] text-[#F4F1EB]"
-                      >
-                        {code}
-                      </span>
-                    ))}
                   </div>
                 </div>
               )}

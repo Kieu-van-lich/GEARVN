@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowLeft,
   CheckCircle2,
   FlaskConical,
@@ -11,20 +12,27 @@ import {
   Mail,
   Package,
   QrCode,
-  Sparkles,
+  RefreshCw,
+  Sliders,
   Truck,
   Zap,
 } from "lucide-react";
 import { CustomBuildDetailsDisclosure } from "@/components/shared/CustomBuildDetailsDisclosure";
 import { ApiError, apiFetch } from "@/lib/api-client";
 import { formatVnd } from "@/lib/format";
+import {
+  getOrderStatusInfo,
+  getPaymentMethodLabel,
+  getPaymentStatusInfo,
+} from "@/lib/status-labels";
 import type { OrderDto, OrderPaymentStatusDto, SepayWebhookResultDto } from "@/lib/types";
 import { useAuthStore } from "@/stores/auth-store";
+import { StatusBadge } from "@/components/ui/SurfaceStates";
 
 const STEPS = [
   { key: "PENDING", label: "Tiếp nhận" },
   { key: "CONFIRMED", label: "Đã xác nhận" },
-  { key: "BUILDING_CUSTOM", label: "Chế tác 3D" },
+  { key: "BUILDING_CUSTOM", label: "Lắp ráp 3D" },
   { key: "SHIPPING", label: "Đang giao" },
   { key: "DELIVERED", label: "Hoàn tất" },
 ];
@@ -60,9 +68,10 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
       const qs = email ? `?guestEmail=${encodeURIComponent(email)}` : "";
 
       try {
-        const data = await apiFetch<OrderDto>(`/api/orders/${orderCode}${qs}`, {
-          trackColdStart: false,
-        });
+        const data = await apiFetch<OrderDto>(
+          `/api/orders/${encodeURIComponent(orderCode)}${qs}`,
+          { trackColdStart: false },
+        );
         setOrder(data);
         setIsLoading(false);
       } catch (err) {
@@ -77,7 +86,7 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
           }
         } else {
           setRequiresVerification(true);
-          setErrorMsg("Máy chủ đơn hàng hiện chưa sẵn sàng hoặc cần xác nhận email.");
+          setErrorMsg("Không thể tải đơn hàng lúc này hoặc cần xác minh email đặt hàng.");
         }
         setIsLoading(false);
       }
@@ -129,9 +138,7 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
       );
     } catch (err) {
       setSandboxSimError(
-        err instanceof Error
-          ? err.message
-          : "Không thể mô phỏng thanh toán SePay Sandbox.",
+        err instanceof Error ? err.message : "Không thể mô phỏng thanh toán thử nghiệm.",
       );
     } finally {
       setIsSimulatingSandbox(false);
@@ -140,68 +147,74 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
 
   if (isLoading) {
     return (
-      <div className="mx-auto flex max-w-3xl items-center justify-center gap-2 px-4 py-20 text-sm text-[#9E9A91]">
-        <Loader2 className="h-4 w-4 animate-spin text-[#D84A2E]" />
-        <span>Đang tải thông tin đơn hàng {orderCode}…</span>
+      <div className="min-h-screen bg-[#F6F5F2] px-4 py-20 text-center text-sm text-[#595962]">
+        <div className="inline-flex items-center gap-2">
+          <Loader2 className="h-4 w-4 animate-spin text-[#C7381E]" />
+          <span>Đang tải thông tin đơn hàng {orderCode}…</span>
+        </div>
       </div>
     );
   }
 
   if (notFoundError) {
     return (
-      <div className="mx-auto max-w-2xl px-4 py-20 text-center">
-        <Package className="mx-auto mb-3 h-10 w-10 text-[#9E9A91]" />
-        <h1 className="font-heading text-2xl font-bold text-[#F4F1EB]">
-          Không tìm thấy đơn hàng {orderCode}
-        </h1>
-        <p className="mt-2 text-sm text-[#9E9A91]">
-          Kiểm tra lại mã đơn hàng hoặc quay về danh mục sản phẩm GEARVN.
-        </p>
-        <Link
-          href="/products"
-          className="mt-6 inline-flex items-center gap-2 rounded-full bg-[#D84A2E] px-6 py-2.5 text-sm font-semibold text-[#F4F1EB]"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          <span>Về danh mục</span>
-        </Link>
+      <div className="min-h-screen bg-[#F6F5F2] px-4 py-20 text-center text-[#171719]">
+        <div className="mx-auto max-w-lg rounded-2xl border border-[#171719]/10 bg-white p-8">
+          <Package className="mx-auto mb-3 h-10 w-10 text-[#595962]" />
+          <h1 className="font-heading text-2xl font-bold">
+            Không tìm thấy đơn hàng {orderCode}
+          </h1>
+          <p className="mt-2 text-sm text-[#595962]">
+            Hãy kiểm tra lại mã đơn hàng hoặc quay về danh mục sản phẩm GEARVN.
+          </p>
+          <Link
+            href="/products"
+            className="mt-6 inline-flex min-h-[46px] items-center gap-2 rounded-xl bg-[#C7381E] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#AE2E17]"
+          >
+            <ArrowLeft className="h-4 w-4" />
+            <span>Về danh mục sản phẩm</span>
+          </Link>
+        </div>
       </div>
     );
   }
 
   if (requiresVerification || !order) {
     return (
-      <div className="mx-auto max-w-lg px-4 py-16">
-        <div className="rounded-2xl border border-white/15 bg-[#131317] p-6 text-[#F4F1EB] sm:p-8">
-          <p className="font-mono-tech text-xs uppercase tracking-[0.2em] text-[#D84A2E]">
-            Tra cứu đơn hàng
-          </p>
+      <div className="min-h-screen bg-[#F6F5F2] px-4 py-16 text-[#171719]">
+        <div className="mx-auto max-w-lg rounded-2xl border border-[#171719]/12 bg-white p-6 sm:p-8">
+          <p className="text-xs font-semibold text-[#C7381E]">Tra cứu đơn hàng</p>
           <h1 className="mt-1 font-heading text-2xl font-bold">{orderCode}</h1>
-          <p className="mt-2 text-sm text-[#9E9A91]">
+          <p className="mt-2 text-sm text-[#595962]">
             Nhập email bạn đã dùng khi đặt đơn hàng để xác minh quyền xem chi tiết.
           </p>
 
           {errorMsg && (
-            <div className="mt-4 rounded-xl border border-white/10 bg-[#0A0A0C] px-3.5 py-2.5 text-xs text-[#9E9A91]">
+            <div className="mt-4 rounded-xl border border-[#B91C1C]/20 bg-[#FEF2F2] px-3.5 py-2.5 text-xs font-medium text-[#7F1D1D]">
               {errorMsg}
             </div>
           )}
 
           <form onSubmit={handleLookup} className="mt-5 space-y-3.5">
             <div className="relative">
-              <Mail className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#9E9A91]" />
+              <label htmlFor="order-lookup-email" className="sr-only">
+                Email đặt hàng
+              </label>
+              <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#595962]" />
               <input
+                id="order-lookup-email"
                 type="email"
                 required
                 value={guestEmail}
                 onChange={(e) => setGuestEmail(e.target.value)}
                 placeholder="email@cuaban.vn"
-                className="w-full rounded-lg border border-white/15 bg-[#0A0A0C] py-2.5 pl-9 pr-3 text-sm text-[#F4F1EB] focus:border-[#D84A2E] focus:outline-none"
+                className="min-h-[46px] w-full rounded-xl border border-[#171719]/20 bg-white py-2.5 pl-10 pr-3 text-sm text-[#171719] focus:border-[#C7381E] focus:outline-none"
               />
             </div>
 
             <button
               type="submit"
-              className="w-full rounded-full bg-[#D84A2E] px-5 py-2.5 text-sm font-semibold text-[#F4F1EB] hover:bg-[#EA5A3D]"
+              className="min-h-[48px] w-full rounded-xl bg-[#C7381E] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#AE2E17]"
             >
               Tra cứu đơn hàng
             </button>
@@ -211,9 +224,9 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
             <button
               type="button"
               onClick={() => openAuthModal("login")}
-              className="mt-4 w-full text-center text-xs text-[#9E9A91] hover:text-[#F4F1EB]"
+              className="mt-4 w-full text-center text-xs text-[#595962] hover:text-[#171719]"
             >
-              Hoặc <span className="text-[#D84A2E] underline">đăng nhập</span> nếu đơn thuộc tài khoản của bạn
+              Hoặc <span className="font-semibold text-[#C7381E] underline">đăng nhập</span> nếu đơn thuộc tài khoản của bạn
             </button>
           )}
         </div>
@@ -223,45 +236,47 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
 
   const isTerminalCancel =
     order.orderStatus === "CANCELLED" || order.orderStatus === "RETURNED";
+  const isPaymentFailedOrExpired =
+    order.paymentStatus === "FAILED" || order.paymentStatus === "EXPIRED";
   const currentStepIdx = STEPS.findIndex((s) => s.key === order.orderStatus);
 
+  const orderStatusInfo = getOrderStatusInfo(order.orderStatus);
+  const payStatusInfo = getPaymentStatusInfo(order.paymentStatus);
+
   return (
-    <div className="bg-[#0A0A0C] py-8 text-[#F4F1EB] sm:py-12">
+    <div className="min-h-screen bg-[#F6F5F2] py-8 text-[#171719] sm:py-12">
       <div className="mx-auto max-w-4xl px-4 sm:px-6">
         <Link
           href="/products"
-          className="mb-5 inline-flex items-center gap-1.5 text-xs text-[#9E9A91] hover:text-[#F4F1EB]"
+          className="mb-5 inline-flex items-center gap-1.5 text-sm font-semibold text-[#595962] hover:text-[#171719]"
         >
-          <ArrowLeft className="h-3.5 w-3.5" />
+          <ArrowLeft className="h-4 w-4" />
           <span>Quay lại cửa hàng</span>
         </Link>
 
-        <div className="rounded-2xl border border-white/15 bg-[#131317] p-6 sm:p-8">
-          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/10 pb-5">
+        <div className="rounded-2xl border border-[#171719]/12 bg-white p-6 sm:p-8">
+          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#171719]/10 pb-5">
             <div>
-              <p className="font-mono-tech text-xs uppercase tracking-[0.2em] text-[#D84A2E]">
-                Chi tiết đơn hàng
-              </p>
+              <p className="text-xs font-semibold text-[#C7381E]">Chi tiết đơn hàng</p>
               <h1 className="mt-1 font-heading text-2xl font-bold">
-                {order.orderCode}
+                <span className="font-mono-tech">{order.orderCode}</span>
               </h1>
-              <p className="mt-1 text-xs text-[#9E9A91]">
-                Ngày tạo: {new Date(order.createdAt).toLocaleString("vi-VN")}
+              <p className="mt-1 text-xs text-[#595962]">
+                Ngày tạo: {new Date(order.createdAt).toLocaleString("vi-VN")} ·{" "}
+                {getPaymentMethodLabel(order.paymentMethod)}
               </p>
             </div>
-            <div className="flex flex-wrap gap-2">
-              <span className="font-mono-tech rounded-full border border-white/15 bg-[#0A0A0C] px-3 py-1 text-xs font-semibold">
-                {order.orderStatus}
-              </span>
-              <span
-                className={`font-mono-tech rounded-full px-3 py-1 text-xs font-semibold ${
-                  order.paymentStatus === "PAID"
-                    ? "bg-emerald-500/20 text-emerald-300"
-                    : "bg-[#D84A2E]/20 text-[#E46045]"
-                }`}
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge info={orderStatusInfo} surface="light" />
+              <StatusBadge info={payStatusInfo} surface="light" />
+              <button
+                type="button"
+                onClick={() => void fetchOrder()}
+                className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-[#171719]/15 px-2.5 py-1 text-xs font-semibold text-[#595962] hover:text-[#171719]"
               >
-                {order.paymentMethod} · {order.paymentStatus}
-              </span>
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Làm mới</span>
+              </button>
             </div>
           </div>
 
@@ -273,17 +288,17 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
                 return (
                   <div key={step.key} className="space-y-1.5 text-center">
                     <div
-                      className={`mx-auto flex h-7 w-7 items-center justify-center rounded-full text-xs font-bold ${
+                      className={`mx-auto flex h-8 w-8 items-center justify-center rounded-full text-xs font-bold ${
                         completed
-                          ? "bg-[#D84A2E] text-[#F4F1EB]"
-                          : "border border-white/15 bg-[#0A0A0C] text-[#9E9A91]"
+                          ? "bg-[#C7381E] text-white"
+                          : "border border-[#171719]/20 bg-[#F6F5F2] text-[#595962]"
                       }`}
                     >
                       {completed ? <CheckCircle2 className="h-4 w-4" /> : idx + 1}
                     </div>
                     <p
-                      className={`text-[11px] font-medium ${
-                        completed ? "text-[#F4F1EB]" : "text-[#9E9A91]"
+                      className={`text-[11px] font-semibold ${
+                        completed ? "text-[#171719]" : "text-[#595962]"
                       }`}
                     >
                       {step.label}
@@ -294,51 +309,74 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
             </div>
           )}
 
-          {/* Shipping & Payment Grid */}
+          {/* Failed / Expired Payment Notice */}
+          {isPaymentFailedOrExpired && (
+            <div className="mt-5 flex items-start gap-3 rounded-xl border border-[#B91C1C]/25 bg-[#FEF2F2] p-4 text-sm text-[#7F1D1D]">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-[#B91C1C]" />
+              <div className="space-y-1">
+                <p className="font-bold">
+                  {order.paymentStatus === "EXPIRED"
+                    ? "Phiên thanh toán đã quá hạn"
+                    : "Giao dịch thanh toán chưa thành công"}
+                </p>
+                <p className="text-xs leading-relaxed">
+                  Nếu bạn đã chuyển khoản nhưng hệ thống chưa cập nhật, vui lòng giữ biên lai và xem{" "}
+                  <Link href="/policies#payment-support" className="font-semibold underline">
+                    hướng dẫn hỗ trợ thanh toán
+                  </Link>
+                  , hoặc tạo lại đơn hàng mới nếu chưa thực hiện giao dịch.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* Shipping & Payment Totals */}
           <div className="mt-6 grid gap-5 sm:grid-cols-2">
-            <div className="rounded-xl border border-white/10 bg-[#0A0A0C] p-4">
-              <h2 className="mb-2 flex items-center gap-2 font-heading text-sm font-semibold">
-                <Truck className="h-4 w-4 text-[#D84A2E]" />
+            <div className="rounded-xl border border-[#171719]/10 bg-[#F6F5F2] p-4">
+              <h2 className="mb-2 flex items-center gap-2 font-heading text-sm font-bold">
+                <Truck className="h-4 w-4 text-[#C7381E]" />
                 <span>Địa chỉ nhận hàng</span>
               </h2>
-              <p className="text-sm font-medium">{order.shippingAddress.receiverName}</p>
-              <p className="font-mono-tech text-xs text-[#9E9A91]">
+              <p className="text-sm font-semibold text-[#171719]">
+                {order.shippingAddress.receiverName}
+              </p>
+              <p className="font-mono-tech text-xs text-[#595962]">
                 {order.shippingAddress.phone}
               </p>
-              <p className="mt-1 text-xs leading-relaxed text-[#9E9A91]">
+              <p className="mt-1 text-xs leading-relaxed text-[#595962]">
                 {order.shippingAddress.streetDetail}, {order.shippingAddress.ward},{" "}
                 {order.shippingAddress.district}, {order.shippingAddress.provinceCity}
               </p>
             </div>
 
-            <div className="rounded-xl border border-white/10 bg-[#0A0A0C] p-4 text-sm">
-              <h2 className="mb-2 font-heading text-sm font-semibold">
+            <div className="rounded-xl border border-[#171719]/10 bg-[#F6F5F2] p-4 text-sm">
+              <h2 className="mb-2 font-heading text-sm font-bold">
                 Tổng kết thanh toán
               </h2>
               <div className="space-y-1.5 text-xs">
-                <div className="flex justify-between text-[#9E9A91]">
+                <div className="flex justify-between text-[#595962]">
                   <span>Tạm tính</span>
-                  <span className="font-mono-tech text-[#F4F1EB]">
+                  <span className="tabular-price font-medium text-[#171719]">
                     {formatVnd(order.subtotal)}
                   </span>
                 </div>
                 {order.discountAmount > 0 && (
-                  <div className="flex justify-between text-emerald-400">
+                  <div className="flex justify-between text-[#0F6E4A]">
                     <span>Giảm giá voucher</span>
-                    <span className="font-mono-tech">
+                    <span className="tabular-price font-semibold">
                       -{formatVnd(order.discountAmount)}
                     </span>
                   </div>
                 )}
-                <div className="flex justify-between text-[#9E9A91]">
+                <div className="flex justify-between text-[#595962]">
                   <span>Phí vận chuyển</span>
-                  <span className="font-mono-tech text-[#F4F1EB]">
+                  <span className="tabular-price font-medium text-[#171719]">
                     {order.shippingFee === 0 ? "Miễn phí" : formatVnd(order.shippingFee)}
                   </span>
                 </div>
-                <div className="flex justify-between border-t border-white/10 pt-2 text-sm font-bold">
+                <div className="flex justify-between border-t border-[#171719]/10 pt-2 text-sm font-bold">
                   <span>Tổng cộng</span>
-                  <span className="font-mono-tech text-[#D84A2E]">
+                  <span className="tabular-price text-[#C7381E]">
                     {formatVnd(order.totalAmount)}
                   </span>
                 </div>
@@ -349,21 +387,22 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
           {/* Unpaid SePay QR */}
           {order.paymentMethod === "SEPAY_VIETQR" &&
             order.paymentStatus !== "PAID" &&
+            !isPaymentFailedOrExpired &&
             order.orderStatus !== "CANCELLED" &&
             order.sepayQr && (
-              <div className="mt-6 space-y-3 rounded-xl border border-[#D84A2E]/40 bg-[#D84A2E]/10 p-4">
+              <div className="mt-6 space-y-3 rounded-xl border border-[#C7381E]/30 bg-[#FFF7F5] p-4">
                 {order.sepayQr.isSandbox && (
                   <div
                     data-testid="sepay-sandbox-badge"
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-700/25 bg-amber-50 px-3 py-2 text-xs text-[#8A4F00]"
                   >
-                    <span className="font-mono-tech inline-flex items-center gap-1.5 font-bold uppercase tracking-wider text-amber-300">
+                    <span className="inline-flex items-center gap-1.5 font-bold">
                       <FlaskConical className="h-3.5 w-3.5" />
-                      <span>CHẾ ĐỘ THỬ NGHIỆM · SEPAY SANDBOX</span>
+                      <span>Môi trường thử nghiệm SePay Sandbox</span>
                     </span>
-                    <span className="text-amber-100/85">
+                    <span>
                       STK ảo{" "}
-                      <strong className="font-mono-tech text-amber-200">
+                      <strong className="font-mono-tech">
                         {order.sepayQr.accountNumber || "0000000001"}
                       </strong>{" "}
                       — không trừ tiền thật.
@@ -372,35 +411,34 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
                 )}
 
                 <div className="flex flex-wrap items-center gap-5">
-                  <div className="space-y-2.5">
-                    <div className="rounded-xl bg-[#F5F2EC] p-2">
-                      <img
-                        src={order.sepayQr.qrImageUrl}
-                        alt="QR SePay"
-                        className="h-28 w-28 object-contain"
-                      />
-                    </div>
+                  <div className="rounded-xl border border-[#171719]/10 bg-white p-2.5">
+                    <img
+                      src={order.sepayQr.qrImageUrl}
+                      alt="Mã QR SePay"
+                      className="h-28 w-28 object-contain"
+                    />
                   </div>
                   <div className="min-w-0 flex-1 space-y-1.5 text-xs">
-                    <p className="flex items-center gap-1.5 font-semibold text-[#F4F1EB]">
-                      <QrCode className="h-4 w-4 text-[#D84A2E]" />
+                    <p className="flex items-center gap-1.5 font-bold text-[#171719]">
+                      <QrCode className="h-4 w-4 text-[#C7381E]" />
                       <span>Đơn hàng đang chờ thanh toán SePay VietQR</span>
                     </p>
-                    <p className="text-[#9E9A91]">
+                    <p className="text-[#595962]">
                       Ngân hàng:{" "}
-                      <span className="font-mono-tech font-semibold text-[#F4F1EB]">
-                        {order.sepayQr.bankCode} — {order.sepayQr.accountName} ({order.sepayQr.accountNumber})
+                      <span className="font-mono-tech font-semibold text-[#171719]">
+                        {order.sepayQr.bankCode} — {order.sepayQr.accountName} (
+                        {order.sepayQr.accountNumber})
                       </span>
                     </p>
-                    <p className="text-[#9E9A91]">
+                    <p className="text-[#595962]">
                       Nội dung chuyển khoản:{" "}
-                      <span className="font-mono-tech font-bold text-[#F4F1EB]">
+                      <span className="font-mono-tech font-bold text-[#171719]">
                         {order.sepayQr.transferContent}
                       </span>
                     </p>
-                    <p className="text-[#9E9A91]">
+                    <p className="text-[#595962]">
                       Số tiền:{" "}
-                      <span className="font-mono-tech font-bold text-[#D84A2E]">
+                      <span className="tabular-price font-bold text-[#C7381E]">
                         {formatVnd(order.sepayQr.amount)}
                       </span>
                     </p>
@@ -408,13 +446,13 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
                 </div>
 
                 {order.sepayQr.isSandbox && (
-                  <div className="space-y-2 border-t border-white/10 pt-3">
+                  <div className="space-y-2 border-t border-[#171719]/10 pt-3">
                     <button
                       type="button"
                       data-testid="sepay-sandbox-simulate-btn"
                       disabled={isSimulatingSandbox}
                       onClick={() => void handleSimulateSandboxPayment()}
-                      className="inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-[#0A0A0C] transition-colors hover:bg-amber-400 disabled:opacity-60"
+                      className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#171719] px-4 py-2 text-xs font-semibold text-white hover:bg-[#C7381E] disabled:opacity-60"
                     >
                       {isSimulatingSandbox ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
@@ -423,15 +461,12 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
                       )}
                       <span>
                         {isSimulatingSandbox
-                          ? "Đang gửi webhook giả lập..."
-                          : "Mô phỏng thanh toán thành công"}
+                          ? "Đang gửi xác nhận thử nghiệm…"
+                          : "Mô phỏng thanh toán thành công (Sandbox)"}
                       </span>
                     </button>
                     {sandboxSimError && (
-                      <p
-                        role="alert"
-                        className="rounded-lg border border-red-400/35 bg-red-500/15 px-3 py-2 text-xs text-red-200"
-                      >
+                      <p role="alert" className="text-xs font-medium text-[#B91C1C]">
                         {sandboxSimError}
                       </p>
                     )}
@@ -440,37 +475,36 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
               </div>
             )}
 
-          {order.paymentMethod === "SEPAY_VIETQR" &&
-            order.paymentStatus === "PAID" && (
-              <div className="mt-6 flex items-start gap-3 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4">
-                <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-400" />
-                <div className="space-y-1">
-                  <p className="font-heading text-sm font-semibold text-emerald-300">
-                    Thanh toán SePay VietQR thành công!
+          {order.paymentMethod === "SEPAY_VIETQR" && order.paymentStatus === "PAID" && (
+            <div className="mt-6 flex items-start gap-3 rounded-xl border border-emerald-700/20 bg-emerald-50 p-4">
+              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-[#0F6E4A]" />
+              <div className="space-y-1">
+                <p className="font-heading text-sm font-bold text-[#0F6E4A]">
+                  Thanh toán SePay VietQR đã được xác nhận
+                </p>
+                {(sandboxTxSummary?.externalTxId || order.sepayTransactionId) && (
+                  <p
+                    data-testid="sepay-tx-confirmation"
+                    className="font-mono-tech text-xs text-[#0F6E4A]"
+                  >
+                    Mã giao dịch:{" "}
+                    <strong>
+                      {sandboxTxSummary?.referenceCode
+                        ? `${sandboxTxSummary.referenceCode} (#${sandboxTxSummary.externalTxId ?? order.sepayTransactionId})`
+                        : `#${sandboxTxSummary?.externalTxId ?? order.sepayTransactionId}`}
+                    </strong>
                   </p>
-                  {(sandboxTxSummary?.externalTxId || order.sepayTransactionId) && (
-                    <p
-                      data-testid="sepay-tx-confirmation"
-                      className="font-mono-tech text-xs text-emerald-200"
-                    >
-                      Mã giao dịch{order.sepayQr?.isSandbox ? " giả lập (Sandbox)" : ""}:{" "}
-                      <strong>
-                        {sandboxTxSummary?.referenceCode
-                          ? `${sandboxTxSummary.referenceCode} (#${sandboxTxSummary.externalTxId ?? order.sepayTransactionId})`
-                          : `#${sandboxTxSummary?.externalTxId ?? order.sepayTransactionId}`}
-                      </strong>
-                    </p>
-                  )}
-                </div>
+                )}
               </div>
-            )}
+            </div>
+          )}
 
           {/* Items */}
           <div className="mt-6">
             <h2 className="mb-3 font-heading text-base font-bold">
               Sản phẩm trong đơn ({order.items.length})
             </h2>
-            <ul className="divide-y divide-white/10 rounded-xl border border-white/10 bg-[#0A0A0C]">
+            <ul className="divide-y divide-[#171719]/10 rounded-xl border border-[#171719]/10 bg-[#F6F5F2]">
               {order.items.map((item) => {
                 const isCustom = item.itemType === "CUSTOM_3D";
                 return (
@@ -478,21 +512,19 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          <span className="font-mono-tech inline-flex items-center gap-1 rounded bg-white/10 px-1.5 py-0.5 text-[10px]">
-                            {isCustom && (
-                              <Sparkles className="h-2.5 w-2.5 text-[#D84A2E]" />
-                            )}
-                            {isCustom ? "Custom 3D" : item.itemType}
+                          <span className="inline-flex items-center gap-1 rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-[#171719]">
+                            {isCustom && <Sliders className="h-3 w-3 text-[#C7381E]" />}
+                            {isCustom ? "Cấu hình 3D" : "Bản tiêu chuẩn"}
                           </span>
-                          <span className="font-mono-tech text-xs text-[#9E9A91]">
+                          <span className="font-mono-tech text-xs text-[#595962]">
                             {item.skuOrBuildCode}
                           </span>
                         </div>
-                        <p className="mt-1 font-heading text-sm font-semibold">
+                        <p className="mt-1 font-heading text-sm font-bold text-[#171719]">
                           {item.productNameSnapshot} × {item.quantity}
                         </p>
                       </div>
-                      <p className="font-mono-tech text-sm font-bold">
+                      <p className="tabular-price text-sm font-bold text-[#171719]">
                         {formatVnd(item.lineTotal)}
                       </p>
                     </div>
@@ -503,6 +535,7 @@ export function OrderTrackingClient({ orderCode }: { orderCode: string }) {
                         customComponents={item.customComponents}
                         snapshotJson={item.configSnapshotJson}
                         engravingText={item.engravingText}
+                        surface="light"
                       />
                     )}
                   </li>

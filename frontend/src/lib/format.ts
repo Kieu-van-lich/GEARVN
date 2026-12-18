@@ -1,6 +1,6 @@
 export function formatVnd(amount: number): string {
   const safe = Number.isFinite(amount) ? Math.round(amount) : 0;
-  return `${safe.toLocaleString("vi-VN")} ₫`;
+  return `${safe.toLocaleString("vi-VN")}\u00A0₫`;
 }
 
 export function formatBookingDateVi(isoDate: string): string {
@@ -37,6 +37,14 @@ export const SPEC_LABELS: Record<string, string> = {
   impedance: "Trở kháng",
   frequencyResponse: "Dải tần",
   earpads: "Đệm tai",
+  rapidTrigger: "Rapid Trigger",
+  plate: "Tấm định vị",
+  isolation: "Cách âm",
+  cable: "Cáp kết nối",
+  thickness: "Độ dày",
+  stitching: "Viền may",
+  edge: "Cạnh bo",
+  maxLoad: "Tải trọng tối đa",
 };
 
 export function getSpecLabel(key: string): string {
@@ -69,34 +77,35 @@ export function getFallbackProductImage(slug: string, primaryImageUrl?: string |
   ) {
     return cleanedUrl;
   }
-  if (slug.includes("k75")) {
+  const s = (slug || "").toLowerCase();
+  if (s.includes("k75")) {
     return "/images/products/gearvn-k75-pro/01-obsidian.webp";
   }
-  if (slug.includes("k65")) {
+  if (s.includes("k65")) {
     return "/images/products/gearvn-k65-he/01-stealth.webp";
   }
-  if (slug.includes("arc-studio")) {
+  if (s.includes("arc-studio")) {
     return "/images/products/gearvn-arc-studio/01-travertine.webp";
   }
-  if (slug.includes("arc")) {
+  if (s.includes("arc")) {
     return "/images/products/gearvn-arc-01/01-profile.webp";
   }
-  if (slug.includes("m1")) {
+  if (s.includes("m1")) {
     return "/images/products/gearvn-m1-pro/01-carbon.webp";
   }
-  if (slug.includes("m2")) {
+  if (s.includes("m2")) {
     return "/images/products/gearvn-m2-ergo/01-slate.webp";
   }
-  if (slug.includes("pad-speed") || slug.includes("pad-glass")) {
+  if (s.includes("pad-speed") || s.includes("pad-glass")) {
     return "/images/products/gearvn-pad-speed/01-travertine-corner.webp";
   }
-  if (slug.includes("pad") || slug.includes("lot")) {
+  if (s.includes("pad") || s.includes("lot")) {
     return "/images/products/gearvn-pad-obsidian/01-travertine.webp";
   }
-  if (slug.includes("stand-fold") || slug.includes("stand-slim")) {
+  if (s.includes("stand-fold") || s.includes("stand-slim")) {
     return "/images/products/gearvn-stand-fold/01-dual-fan-hero.webp";
   }
-  if (slug.includes("stand") || slug.includes("gia")) {
+  if (s.includes("stand") || s.includes("gia")) {
     return "/images/products/gearvn-stand-cnc/01-six-level.webp";
   }
   return "/images/products/placeholder-gear.svg";
@@ -109,7 +118,7 @@ export function parseSpecsRecord(specsJson?: string | null): Record<string, stri
     const out: Record<string, string> = {};
     for (const [k, v] of Object.entries(parsed)) {
       if (v === null || v === undefined) continue;
-      out[k] = k === "weightG" && typeof v === "number" ? `${v}g` : String(v);
+      out[k] = k === "weightG" && typeof v === "number" ? `${v} g` : String(v);
     }
     return out;
   } catch {

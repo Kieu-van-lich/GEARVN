@@ -5,8 +5,8 @@ export default function BookingPage() {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-[#0A0A0C] px-6 py-16 text-center text-sm text-[#9E9A91]">
-          Đang tải hệ thống đặt lịch GEARVN Private Atelier...
+        <div className="min-h-screen bg-[#F7F6F3] px-6 py-16 text-center text-sm text-[#69655F]">
+          Đang tải hệ thống đặt lịch Showroom GEARVN…
         </div>
       }
     >
