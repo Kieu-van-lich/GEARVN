@@ -209,7 +209,7 @@ export function HeroShowcase3D({
     <div
       ref={containerRef}
       data-testid="hero-showcase-stage"
-      className="relative h-[300px] w-full max-w-full overflow-hidden rounded-2xl border border-white/10 bg-[#111115] sm:h-[380px] lg:h-[440px] [&>div]:!w-full [&>div]:!max-w-full [&_canvas]:!w-full [&_canvas]:!max-w-full"
+      className="relative h-[234px] w-full max-w-full overflow-hidden rounded-2xl border border-white/10 bg-[#111115] sm:h-[320px] lg:h-[376px] [&>div]:!w-full [&>div]:!max-w-full [&_canvas]:!w-full [&_canvas]:!max-w-full"
     >
       {/* Ambient Accent Halo (Original) */}
       <div
@@ -323,7 +323,7 @@ export function HeroShowcase3D({
       )}
 
       {/* Bottom Hint & Active Variant Badge */}
-      <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-10 flex items-center justify-between gap-2 text-[11px]">
+      <div className="pointer-events-none absolute inset-x-0 bottom-2.5 z-10 flex items-center justify-between gap-2 px-3 text-[11px]">
         {hasWebGL ? (
           <span
             data-testid="hero-3d-hint"

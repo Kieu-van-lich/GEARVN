@@ -30,7 +30,7 @@ const HeroShowcase3D = dynamic(
   {
     ssr: false,
     loading: () => (
-      <div className="flex h-[300px] w-full items-center justify-center rounded-2xl border border-white/10 bg-[#131317] sm:h-[380px] lg:h-[440px]">
+      <div className="flex h-[234px] w-full items-center justify-center rounded-2xl border border-white/10 bg-[#131317] sm:h-[320px] lg:h-[376px]">
         <div className="font-mono-tech text-xs uppercase tracking-[0.2em] text-[#9E9A91]">
           Đang khởi tạo WebGL 3D…
         </div>
@@ -382,7 +382,7 @@ export function HomeLanding() {
          ===================================================================== */}
       <section
         data-testid="hero-section-original"
-        className={`${heroStyles.heroSection} border-b border-white/10 pt-5 pb-12 sm:pt-8 sm:pb-16 lg:pt-12 lg:pb-20`}
+        className={`${heroStyles.heroSection} border-b border-white/10 pt-4 pb-9 sm:pt-6 sm:pb-11 lg:pt-8 lg:pb-12`}
       >
         {/* Layer 2: Scoped Original 64x64 Background Grid */}
         <div
@@ -402,7 +402,7 @@ export function HomeLanding() {
 
         <div className="relative z-10 mx-auto max-w-[1440px] px-4 sm:px-6 lg:px-10">
           {/* Layer 6: Flagship Model Switcher Row (Pill) + 3D Status Badge */}
-          <div className="relative z-20 mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="relative z-20 mb-3.5 flex flex-wrap items-center justify-between gap-3 sm:mb-4 lg:mb-[18px]">
             <div
               className="inline-flex rounded-full border border-white/15 bg-[#131317] p-1"
               role="tablist"
@@ -418,7 +418,7 @@ export function HomeLanding() {
                     aria-selected={isSelected}
                     data-testid={`hero-tab-${item.slug}`}
                     onClick={() => handleSelectModel(item.slug)}
-                    className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition-all sm:px-4 ${
+                    className={`rounded-full px-3.5 py-1 text-xs font-semibold transition-all sm:px-4 sm:py-1.5 ${
                       isSelected
                         ? "bg-[#D84A2E] text-[#F4F1EB] shadow-md"
                         : "text-[#9E9A91] hover:text-[#F4F1EB]"
@@ -448,7 +448,7 @@ export function HomeLanding() {
             )}
           </div>
 
-          <div className="grid items-center gap-7 lg:grid-cols-12 lg:gap-10">
+          <div className="grid items-center gap-5 sm:gap-6 lg:grid-cols-12 lg:gap-10">
             {/* Layer 4: Product Preview / 3D Canvas (Right on Desktop, Top on Mobile) */}
             <div className="relative z-10 order-1 min-w-0 lg:order-2 lg:col-span-7">
               <HeroShowcase3D
@@ -465,22 +465,22 @@ export function HomeLanding() {
             {/* Layer 5 & 6: Hero Content & Interactive Controls (Left on Desktop) */}
             <div
               key={currentSpec.slug}
-              className={`${heroStyles.contentReveal} relative z-20 order-2 min-w-0 space-y-4 lg:order-1 lg:col-span-5 lg:space-y-5`}
+              className={`${heroStyles.contentReveal} relative z-20 order-2 min-w-0 space-y-3 sm:space-y-3.5 lg:order-1 lg:col-span-5 lg:space-y-4`}
             >
               <p className="font-mono-tech text-[11px] uppercase tracking-[0.2em] text-[#D84A2E]">
                 {currentSpec.kicker}
               </p>
 
-              <h1 className="font-heading text-3xl font-bold leading-[1.08] tracking-tight text-[#F4F1EB] sm:text-4xl lg:text-5xl">
+              <h1 className="font-heading text-[26px] font-bold leading-[1.08] tracking-tight text-[#F4F1EB] sm:text-4xl lg:text-[44px]">
                 {currentSpec.heroHeadline}
               </h1>
 
-              <p className="max-w-lg text-sm leading-relaxed text-[#9E9A91] sm:text-base">
+              <p className="max-w-lg text-sm leading-relaxed text-[#9E9A91] sm:text-[15px]">
                 {currentSpec.heroSubline}
               </p>
 
               {/* Original Price + Color Selector Card (Dynamic live price & synced color) */}
-              <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-white/10 bg-[#131317]/90 px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#131317]/90 px-4 py-2.5">
                 <div>
                   <p className="text-[11px] uppercase tracking-wider text-[#9E9A91]">
                     {displayName} ·{" "}
@@ -494,7 +494,7 @@ export function HomeLanding() {
                   <p
                     data-testid="hero-active-price"
                     aria-live="polite"
-                    className="font-mono-tech tabular-price text-xl font-bold text-[#F4F1EB] sm:text-2xl"
+                    className="font-mono-tech tabular-price text-xl font-bold text-[#F4F1EB] sm:text-[22px]"
                   >
                     {formatVnd(displayPrice)}
                   </p>
@@ -533,12 +533,12 @@ export function HomeLanding() {
               </div>
 
               {/* Original Two Pill CTA Buttons */}
-              <div className="flex flex-wrap items-center gap-3 pt-1">
+              <div className="flex flex-wrap items-center gap-3 pt-0.5">
                 <Link
                   href={studioHref}
                   prefetch={false}
                   data-testid="hero-primary-cta"
-                  className="inline-flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#D84A2E] px-5 py-3 text-sm font-semibold text-[#F4F1EB] shadow-lg shadow-[#D84A2E]/20 transition-all hover:bg-[#EA5A3D] sm:flex-initial sm:px-6"
+                  className="inline-flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full bg-[#D84A2E] px-5 py-2.5 text-sm font-semibold text-[#F4F1EB] shadow-lg shadow-[#D84A2E]/20 transition-all hover:bg-[#EA5A3D] sm:flex-initial sm:px-[22px]"
                 >
                   <Sliders className="h-4 w-4 shrink-0" />
                   <span>Tùy chỉnh {currentSpec.shortLabel}</span>
@@ -548,7 +548,7 @@ export function HomeLanding() {
                   href={bookingHref}
                   prefetch={false}
                   data-testid="hero-booking-cta"
-                  className="inline-flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-white/20 bg-[#131317] px-5 py-3 text-sm font-medium text-[#F4F1EB] transition-colors hover:border-[#D84A2E]/60 sm:flex-initial"
+                  className="inline-flex flex-1 items-center justify-center gap-2 whitespace-nowrap rounded-full border border-white/20 bg-[#131317] px-5 py-2.5 text-sm font-medium text-[#F4F1EB] transition-colors hover:border-[#D84A2E]/60 sm:flex-initial sm:px-[22px]"
                 >
                   <CalendarClock className="h-4 w-4 shrink-0 text-[#9E9A91]" />
                   <span>Đặt lịch thử</span>

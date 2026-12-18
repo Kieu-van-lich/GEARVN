@@ -20,18 +20,18 @@
   background-size: 64px 64px;
 }
 
-/* Layer 3: Original oversized GEARVN watermark typography behind Hero */
+/* Layer 3: Original oversized GEARVN watermark typography behind Hero (scaled proportionally ~9/11) */
 .giantWordmark {
   position: absolute;
   left: 50%;
-  top: 1rem;
+  top: 0.875rem;
   z-index: 1;
   transform: translateX(-50%);
   pointer-events: none;
   user-select: none;
   white-space: nowrap;
   font-family: var(--font-heading);
-  font-size: 22vw;
+  font-size: 20vw;
   font-weight: 700;
   line-height: 1;
   letter-spacing: 0.12em;
@@ -41,7 +41,7 @@
 
 @media (min-width: 1024px) {
   .giantWordmark {
-    font-size: 18rem;
+    font-size: 15.5rem;
   }
 }
 
